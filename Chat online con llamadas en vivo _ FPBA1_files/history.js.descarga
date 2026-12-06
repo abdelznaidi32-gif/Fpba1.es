@@ -1,0 +1,303 @@
+// Explain: Handles user confirmation and actions for deleting chat history messages and conversations.
+/* Menú y acciones para gestionar el historial del chat: borrar mensajes, vaciar conversaciones y confirmar */
+document.addEventListener('DOMContentLoaded', function () {
+    const modalEl = document.getElementById('confirmModal');
+    if (!modalEl) {
+        return;
+    }
+
+    const titleEl = document.getElementById('confirmTitle');
+    const textEl = document.getElementById('confirmText');
+    const okBtn = document.getElementById('confirmOkBtn');
+    const cancelBtn = document.getElementById('confirmCancelBtn');
+    const closeBtn = document.getElementById('confirmCloseBtn');
+    const errorEl = document.getElementById('confirmError');
+    const clearAllBtn = document.getElementById('clearAllBtn');
+    const clearConvBtn = document.getElementById('clearConvBtn');
+
+    let pendingFun = null;
+    let lastFocusEl = null;
+    let busy_boo = false;
+    let okLabel_txt = 'Borrar';
+
+    function setError(text_txt) {
+        if (!errorEl) {
+            return;
+        }
+        if (!text_txt) {
+            errorEl.hidden = true;
+            errorEl.textContent = '';
+            return;
+        }
+        errorEl.hidden = false;
+        errorEl.textContent = text_txt;
+    }
+
+    function setBusy(value_boo) {
+        busy_boo = value_boo;
+        if (!okBtn) {
+            return;
+        }
+        okBtn.disabled = value_boo;
+        okBtn.textContent = value_boo ? 'Borrando…' : okLabel_txt;
+    }
+
+    function closeFun() {
+        modalEl.classList.remove('is-open');
+        pendingFun = null;
+        setError('');
+        setBusy(false);
+        if (lastFocusEl && typeof lastFocusEl.focus === 'function') {
+            lastFocusEl.focus();
+        }
+        lastFocusEl = null;
+    }
+
+    function openFun(options_obj) {
+        const options = options_obj || {};
+        okLabel_txt = options.label || 'Borrar';
+        setError('');
+        if (titleEl) {
+            titleEl.textContent = options.title || '¿Seguro?';
+        }
+        if (textEl) {
+            textEl.textContent = options.text || '';
+        }
+        setBusy(false);
+        pendingFun = typeof options.onConfirm === 'function' ? options.onConfirm : null;
+        lastFocusEl = document.activeElement;
+        modalEl.classList.add('is-open');
+        window.setTimeout(function () {
+            if (cancelBtn) {
+                cancelBtn.focus();
+            }
+        }, 60);
+    }
+
+    function runFun() {
+        if (busy_boo || typeof pendingFun !== 'function') {
+            return;
+        }
+        setBusy(true);
+        let result_obj = null;
+        try {
+            result_obj = pendingFun();
+        } catch (error_obj) {
+            setBusy(false);
+            setError('No se ha podido completar la acción. Inténtalo de nuevo.');
+            return;
+        }
+        if (!result_obj || typeof result_obj.then !== 'function') {
+            setBusy(false);
+            closeFun();
+            return;
+        }
+        result_obj.then(function () {
+            setBusy(false);
+            closeFun();
+        }).catch(function (error_obj) {
+            setBusy(false);
+            setError((error_obj && error_obj.message) ? error_obj.message : 'No se ha podido completar la acción. Inténtalo de nuevo.');
+        });
+    }
+
+    function appFun() {
+        return window.ChatApp || null;
+    }
+
+    function uidFun() {
+        const app_obj = appFun();
+        return app_obj ? String(app_obj.getUserId() || '') : '';
+    }
+
+    function secretFun() {
+        if (window.ChatStore && typeof window.ChatStore.getSecret === 'function') {
+            return window.ChatStore.getSecret();
+        }
+        return '';
+    }
+
+    function stampFun() {
+        const app_obj = appFun();
+        return (app_obj && typeof app_obj.getNewestStamp === 'function') ? app_obj.getNewestStamp() : '';
+    }
+
+    function callFun(params_obj) {
+        if (!window.ServerFunction || typeof window.ServerFunction.call !== 'function') {
+            return Promise.reject(new Error('El chat no está disponible ahora mismo. Recarga la página e inténtalo de nuevo.'));
+        }
+        return window.ServerFunction.call('chat_history', params_obj);
+    }
+
+    function removeLocalFun(id_txt) {
+        const app_obj = appFun();
+        if (app_obj && typeof app_obj.removeMessage === 'function') {
+            app_obj.removeMessage(id_txt);
+        }
+    }
+
+    function statusFun(text_txt) {
+        const app_obj = appFun();
+        if (app_obj && typeof app_obj.setStatus === 'function') {
+            app_obj.setStatus(text_txt, false);
+        }
+    }
+
+    function askDelete(msg_obj) {
+        if (!msg_obj || !msg_obj.id) {
+            return;
+        }
+        openFun({
+            title: 'Borrar este mensaje',
+            text: 'El mensaje desaparecerá del chat para todas las personas. No se puede deshacer.',
+            label: 'Borrar mensaje',
+            onConfirm: function () {
+                return callFun({
+                    action: 'delete_message',
+                    uid: uidFun(),
+                    secret: secretFun(),
+                    id: String(msg_obj.id),
+                    mode: msg_obj.dm_key ? 'dm' : 'room'
+                }).then(function () {
+                    const app_obj = appFun();
+                    removeLocalFun(msg_obj.id);
+                    if (app_obj && typeof app_obj.publishRevert === 'function') {
+                        app_obj.publishRevert(msg_obj);
+                    }
+                    statusFun('Mensaje borrado.');
+                });
+            }
+        });
+    }
+
+    function askHide(msg_obj) {
+        if (!msg_obj || !msg_obj.id) {
+            return;
+        }
+        openFun({
+            title: 'Ocultar este mensaje',
+            text: 'Solo desaparecerá de tu vista. Las demás personas seguirán viéndolo como siempre.',
+            label: 'Ocultar',
+            onConfirm: function () {
+                return callFun({
+                    action: 'hide_message',
+                    uid: uidFun(),
+                    id: String(msg_obj.id)
+                }).then(function () {
+                    removeLocalFun(msg_obj.id);
+                    statusFun('Mensaje oculto solo para ti.');
+                });
+            }
+        });
+    }
+
+    function askClearConversation() {
+        const app_obj = appFun();
+        if (!app_obj) {
+            return;
+        }
+        const context_obj = app_obj.getContext();
+        const dm_boo = context_obj.mode === 'dm';
+        const scope_txt = dm_boo ? String(context_obj.dm_key || '') : String(context_obj.room || '');
+        if (!scope_txt) {
+            return;
+        }
+        const titleNode = document.getElementById('roomTitle');
+        const room_txt = (titleNode && titleNode.textContent) ? titleNode.textContent : 'esta sala';
+        const peer_txt = (context_obj.dm_peer && context_obj.dm_peer.nickname) ? context_obj.dm_peer.nickname : 'esta persona';
+        openFun({
+            title: dm_boo ? 'Borrar esta conversación' : 'Vaciar esta sala',
+            text: 'Se borrarán los mensajes de ' + (dm_boo ? ('tu conversación con ' + peer_txt) : ('la sala «' + room_txt + '»')) + ' solo de tu historial. Las demás personas seguirán viéndolos.',
+            label: 'Borrar historial',
+            onConfirm: function () {
+                return callFun({
+                    action: 'clear_scope',
+                    uid: uidFun(),
+                    scope: scope_txt,
+                    cutoff: stampFun()
+                }).then(function () {
+                    const live_obj = appFun();
+                    if (!live_obj) {
+                        return;
+                    }
+                    if (dm_boo && typeof live_obj.forgetConversation === 'function') {
+                        live_obj.forgetConversation(scope_txt);
+                    }
+                    if (typeof live_obj.reload === 'function') {
+                        live_obj.reload();
+                    }
+                    statusFun('Historial de la conversación borrado.');
+                });
+            }
+        });
+    }
+
+    function askClearAll() {
+        openFun({
+            title: 'Borrar todo mi historial',
+            text: 'Se borrarán todos tus mensajes y conversaciones, tanto de las salas como de los privados. Las demás personas conservarán su propio historial.',
+            label: 'Borrar todo',
+            onConfirm: function () {
+                const app_obj = appFun();
+                const scope_obj = {};
+                if (app_obj) {
+                    const context_obj = app_obj.getContext();
+                    const scope_txt = (typeof app_obj.getScope === 'function') ? app_obj.getScope() : '';
+                    if (scope_txt) {
+                        scope_obj[scope_txt] = stampFun();
+                    }
+                    if (context_obj && context_obj.room) {
+                        scope_obj[String(context_obj.room)] = stampFun();
+                    }
+                }
+                return callFun({
+                    action: 'clear_all',
+                    uid: uidFun(),
+                    cutoff: stampFun(),
+                    scopes: scope_obj
+                }).then(function () {
+                    const live_obj = appFun();
+                    if (live_obj && typeof live_obj.resetHistory === 'function') {
+                        live_obj.resetHistory();
+                    }
+                    statusFun('Has borrado todo tu historial de chat.');
+                });
+            }
+        });
+    }
+
+    window.ChatHistory = {
+        askDelete: askDelete,
+        askHide: askHide,
+        askClearConversation: askClearConversation,
+        askClearAll: askClearAll
+    };
+
+    if (okBtn) {
+        okBtn.addEventListener('click', runFun);
+    }
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', closeFun);
+    }
+    if (closeBtn) {
+        closeBtn.addEventListener('click', closeFun);
+    }
+    if (clearAllBtn) {
+        clearAllBtn.addEventListener('click', askClearAll);
+    }
+    if (clearConvBtn) {
+        clearConvBtn.addEventListener('click', askClearConversation);
+    }
+
+    modalEl.addEventListener('click', function (event_obj) {
+        if (event_obj.target === modalEl) {
+            closeFun();
+        }
+    });
+
+    document.addEventListener('keydown', function (event_obj) {
+        if (event_obj.key === 'Escape' && modalEl.classList.contains('is-open')) {
+            closeFun();
+        }
+    });
+});

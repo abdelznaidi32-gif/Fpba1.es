@@ -1,0 +1,31 @@
+// Explain: Sidebar footer toggle and panel functionality.
+/* Pie de la barra lateral: el bloque de cuenta y ajustes se abre con la flechita */
+document.addEventListener('DOMContentLoaded', function () {
+    const toggleBtn = document.getElementById('footToggle');
+    const panelEl = document.getElementById('footPanel');
+    if (!toggleBtn || !panelEl) {
+        return;
+    }
+
+    function isOpenFun() {
+        return toggleBtn.getAttribute('aria-expanded') === 'true';
+    }
+
+    function setOpenFun(open_boo) {
+        toggleBtn.setAttribute('aria-expanded', open_boo ? 'true' : 'false');
+        panelEl.hidden = !open_boo;
+    }
+
+    toggleBtn.addEventListener('click', function () {
+        setOpenFun(!isOpenFun());
+    });
+
+    document.addEventListener('keydown', function (event_obj) {
+        if (event_obj.key === 'Escape' && isOpenFun()) {
+            setOpenFun(false);
+            toggleBtn.focus();
+        }
+    });
+
+    setOpenFun(false);
+});

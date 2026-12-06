@@ -1,0 +1,276 @@
+// Explain: Search interface logic for messages, pins, and room rules.
+/* Buscador de mensajes antiguos, mensajes fijados y normas de la sala */
+document.addEventListener('DOMContentLoaded', function () {
+    const searchModal = document.getElementById('searchModal');
+    const pinnedModal = document.getElementById('pinnedModal');
+    const rulesModal = document.getElementById('rulesModal');
+    const searchForm = document.getElementById('searchForm');
+    const searchInputEl = document.getElementById('searchInput');
+    const searchStatusEl = document.getElementById('searchStatus');
+    const searchResultsEl = document.getElementById('searchResults');
+    const pinnedListEl = document.getElementById('pinnedList');
+    const rulesBodyEl = document.getElementById('rulesBody');
+    const rulesRoomEl = document.getElementById('rulesRoom');
+
+    function openModal(el) {
+        if (el) {
+            el.classList.add('is-open');
+        }
+    }
+
+    function closeModal(el) {
+        if (el) {
+            el.classList.remove('is-open');
+        }
+    }
+
+    function setStatus(text_txt, error_boo) {
+        if (!searchStatusEl) {
+            return;
+        }
+        if (!text_txt) {
+            searchStatusEl.hidden = true;
+            searchStatusEl.textContent = '';
+            searchStatusEl.classList.remove('is-error');
+            return;
+        }
+        searchStatusEl.hidden = false;
+        searchStatusEl.textContent = text_txt;
+        if (error_boo) {
+            searchStatusEl.classList.add('is-error');
+        } else {
+            searchStatusEl.classList.remove('is-error');
+        }
+    }
+
+    function roomLabel(room_txt) {
+        if (!room_txt) {
+            return 'Privado';
+        }
+        const info_obj = window.ChatApp ? window.ChatApp.getRoomInfo(room_txt) : null;
+        return info_obj ? info_obj.name : ('#' + room_txt);
+    }
+
+    function renderHits(list_arr) {
+        if (!searchResultsEl) {
+            return;
+        }
+        searchResultsEl.textContent = '';
+        if (!list_arr.length) {
+            const emptyEl = document.createElement('p');
+            emptyEl.className = 'chat-peers-empty';
+            emptyEl.style.color = 'var(--text-muted)';
+            emptyEl.textContent = 'No encontramos mensajes con esa palabra.';
+            searchResultsEl.appendChild(emptyEl);
+            return;
+        }
+        list_arr.forEach(function (hit_obj) {
+            const btnEl = document.createElement('button');
+            btnEl.type = 'button';
+            btnEl.className = 'search-hit';
+            const topEl = document.createElement('span');
+            topEl.className = 'search-hit-top';
+            const leftEl = document.createElement('span');
+            leftEl.textContent = roomLabel(hit_obj.room);
+            const rightEl = document.createElement('span');
+            rightEl.textContent = String(hit_obj.created_at || '').slice(0, 16);
+            topEl.appendChild(leftEl);
+            topEl.appendChild(rightEl);
+            const nameEl = document.createElement('span');
+            nameEl.className = 'search-hit-name';
+            nameEl.textContent = String(hit_obj.nickname || 'Invitado');
+            const bodyEl = document.createElement('span');
+            bodyEl.className = 'search-hit-body';
+            bodyEl.textContent = String(hit_obj.body || hit_obj.attachment_name || 'Adjunto');
+            btnEl.appendChild(topEl);
+            btnEl.appendChild(nameEl);
+            btnEl.appendChild(bodyEl);
+            btnEl.addEventListener('click', function () {
+                closeModal(searchModal);
+                if (hit_obj.room && window.ChatApp) {
+                    window.ChatApp.selectRoom(hit_obj.room);
+                }
+            });
+            searchResultsEl.appendChild(btnEl);
+        });
+    }
+
+    function doSearch() {
+        const q_txt = String(searchInputEl ? searchInputEl.value : '').trim();
+        if (q_txt.length < 2) {
+            setStatus('Escribe al menos dos letras.', true);
+            return;
+        }
+        setStatus('Buscando…', false);
+        if (!window.ServerFunction) {
+            setStatus('La búsqueda no está disponible ahora mismo.', true);
+            return;
+        }
+        window.ServerFunction.call('chat_api', {
+            action: 'search',
+            q: q_txt,
+            uid: window.ChatApp ? window.ChatApp.getUserId() : ''
+        }).then(function (res_obj) {
+            const list_arr = (res_obj && Array.isArray(res_obj.messages)) ? res_obj.messages : [];
+            setStatus(list_arr.length ? (list_arr.length + ' resultados') : '', false);
+            renderHits(list_arr);
+        }).catch(function (error_obj) {
+            setStatus((error_obj && error_obj.message) ? error_obj.message : 'No se pudo buscar.', true);
+            renderHits([]);
+        });
+    }
+
+    if (searchForm) {
+        searchForm.addEventListener('submit', function (event_obj) {
+            event_obj.preventDefault();
+            doSearch();
+        });
+    }
+
+    function openSearch() {
+        setStatus('', false);
+        renderHits([]);
+        openModal(searchModal);
+        window.setTimeout(function () {
+            if (searchInputEl) {
+                searchInputEl.focus();
+                searchInputEl.select();
+            }
+        }, 80);
+    }
+
+    function renderPinned() {
+        if (!pinnedListEl || !window.ChatApp) {
+            return;
+        }
+        const room_txt = window.ChatApp.getRoom();
+        const list_arr = window.ChatApp.getPins(room_txt);
+        pinnedListEl.textContent = '';
+        if (!list_arr.length) {
+            const emptyEl = document.createElement('p');
+            emptyEl.className = 'chat-peers-empty';
+            emptyEl.style.color = 'var(--text-muted)';
+            emptyEl.textContent = 'Todavía no hay mensajes fijados en esta sala.';
+            pinnedListEl.appendChild(emptyEl);
+            return;
+        }
+        list_arr.forEach(function (pin_obj) {
+            const cardEl = document.createElement('div');
+            cardEl.className = 'report-card';
+            const nameEl = document.createElement('span');
+            nameEl.style.fontWeight = '700';
+            nameEl.textContent = String(pin_obj.nick || 'Mensaje fijado');
+            const bodyEl = document.createElement('span');
+            bodyEl.style.overflowWrap = 'anywhere';
+            bodyEl.textContent = String(pin_obj.body || '');
+            cardEl.appendChild(nameEl);
+            cardEl.appendChild(bodyEl);
+            if (window.ChatApp.canPin()) {
+                const actionsEl = document.createElement('div');
+                actionsEl.className = 'report-actions';
+                const btnEl = document.createElement('button');
+                btnEl.type = 'button';
+                btnEl.className = 'chat-secondary-btn';
+                btnEl.style.padding = '0.3rem 0.7rem';
+                btnEl.style.fontSize = '0.76rem';
+                btnEl.textContent = 'Quitar de fijados';
+                btnEl.addEventListener('click', function () {
+                    btnEl.disabled = true;
+                    if (!window.ChatSocial) {
+                        return;
+                    }
+                    window.ChatSocial.unpin(room_txt, pin_obj.id).then(function (pins_arr) {
+                        window.ChatApp.reload();
+                        return pins_arr;
+                    }).catch(function (error_obj) {
+                        btnEl.disabled = false;
+                        if (window.ChatApp) {
+                            window.ChatApp.setStatus((error_obj && error_obj.message) ? error_obj.message : 'No se pudo quitar.', true);
+                        }
+                    });
+                });
+                actionsEl.appendChild(btnEl);
+                cardEl.appendChild(actionsEl);
+            }
+            pinnedListEl.appendChild(cardEl);
+        });
+    }
+
+    function openPinned() {
+        renderPinned();
+        openModal(pinnedModal);
+    }
+
+    function openRules() {
+        if (!window.ChatApp) {
+            return;
+        }
+        const info_obj = window.ChatApp.getRoomInfo(window.ChatApp.getRoom());
+        if (rulesRoomEl) {
+            rulesRoomEl.textContent = info_obj ? info_obj.name : 'Sala';
+        }
+        if (rulesBodyEl) {
+            rulesBodyEl.textContent = (info_obj && info_obj.rules)
+                ? info_obj.rules
+                : 'Respeta a las demás personas: nada de insultos, acoso ni spam. No compartas datos personales de nadie y, si algo te incomoda, usa el botón de denunciar.';
+        }
+        openModal(rulesModal);
+    }
+
+    const searchBtn = document.getElementById('searchBtn');
+    const menuSearchBtn = document.getElementById('menuSearchBtn');
+    const pinnedBtn = document.getElementById('pinnedBtn');
+    const rulesBtn = document.getElementById('rulesBtn');
+    const pinnedBanner = document.getElementById('pinnedBanner');
+
+    if (searchBtn) {
+        searchBtn.addEventListener('click', openSearch);
+    }
+    if (menuSearchBtn) {
+        menuSearchBtn.addEventListener('click', openSearch);
+    }
+    if (pinnedBtn) {
+        pinnedBtn.addEventListener('click', openPinned);
+    }
+    if (pinnedBanner) {
+        pinnedBanner.addEventListener('click', openPinned);
+    }
+    if (rulesBtn) {
+        rulesBtn.addEventListener('click', openRules);
+    }
+
+    [['searchCloseBtn', searchModal], ['pinnedCloseBtn', pinnedModal], ['rulesCloseBtn', rulesModal]].forEach(function (pair_arr) {
+        const btnEl = document.getElementById(pair_arr[0]);
+        if (btnEl) {
+            btnEl.addEventListener('click', function () {
+                closeModal(pair_arr[1]);
+            });
+        }
+    });
+
+    [searchModal, pinnedModal, rulesModal].forEach(function (el) {
+        if (!el) {
+            return;
+        }
+        el.addEventListener('click', function (event_obj) {
+            if (event_obj.target === el) {
+                closeModal(el);
+            }
+        });
+    });
+
+    document.addEventListener('keydown', function (event_obj) {
+        if (event_obj.key !== 'Escape') {
+            return;
+        }
+        closeModal(searchModal);
+        closeModal(pinnedModal);
+        closeModal(rulesModal);
+    });
+
+    window.ChatSearch = {
+        open: openSearch,
+        openPinned: openPinned,
+        openRules: openRules
+    };
+});

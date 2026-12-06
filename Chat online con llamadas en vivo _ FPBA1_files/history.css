@@ -1,0 +1,87 @@
+/* Explain: Styles for chat history management UI elements like buttons and confirmation modals. */
+/* Gestión del historial: acciones por mensaje, bloque lateral y confirmación */
+.chat-hist-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding-top: 0.15rem;
+}
+
+.chat-ghost-btn.is-danger {
+    border-color: rgba(255, 145, 132, 0.45);
+    color: #ffd9d3;
+}
+
+.chat-ghost-btn.is-danger:hover {
+    background: rgba(192, 57, 43, 0.4);
+    border-color: rgba(255, 145, 132, 0.8);
+}
+
+.msg-actions {
+    display: flex;
+    gap: 0.25rem;
+    margin-top: 0.25rem;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.msg.is-own .msg-actions {
+    justify-content: flex-end;
+}
+
+.msg:hover .msg-actions,
+.msg:focus-within .msg-actions {
+    opacity: 1;
+}
+
+.msg-act-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    min-height: 2rem;
+    padding: 0.15rem 0.55rem;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: rgba(23, 20, 43, 0.06);
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    cursor: pointer;
+    transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.msg-act-btn:hover {
+    color: var(--danger-color);
+    border-color: rgba(192, 57, 43, 0.4);
+    background: rgba(192, 57, 43, 0.1);
+}
+
+@media (hover: none) {
+    .msg-actions {
+        opacity: 1;
+    }
+}
+
+.chat-confirm-card {
+    max-width: 27rem;
+}
+
+.chat-danger-btn {
+    padding: 0.85rem 1.2rem;
+    border: none;
+    border-radius: 999px;
+    background: var(--danger-color);
+    color: #ffffff;
+    font-size: 0.92rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: filter 0.2s ease;
+}
+
+.chat-danger-btn:hover {
+    filter: brightness(1.08);
+}
+
+.chat-danger-btn:disabled {
+    opacity: 0.65;
+    cursor: default;
+}

@@ -1,0 +1,84 @@
+// Explain: Displays notification badges for friend requests and messages.
+/* Aviso de solicitudes y mensajes privados sin leer en el chat */
+document.addEventListener('DOMContentLoaded', function () {
+    const badgeEl = document.getElementById('friendsBadge');
+    if (!badgeEl || !window.ServerFunction || !window.LoginSystem) {
+        return;
+    }
+
+    const DEVICE_KEY = 'fpba1_device';
+
+    function deviceFun() {
+        try {
+            const id_txt = String(window.localStorage.getItem(DEVICE_KEY) || '');
+            return /^[A-Za-z0-9-]{8,64}$/.test(id_txt) ? id_txt : '';
+        } catch (error_obj) {
+            return '';
+        }
+    }
+
+    function toastFun(text_txt) {
+        const boxEl = document.getElementById('chatToasts');
+        if (!boxEl) {
+            return;
+        }
+        const btnEl = document.createElement('button');
+        btnEl.type = 'button';
+        btnEl.className = 'chat-toast';
+        const bodyEl = document.createElement('span');
+        bodyEl.className = 'chat-toast-body';
+        const titleEl = document.createElement('span');
+        titleEl.className = 'chat-toast-title';
+        titleEl.textContent = 'Amigos';
+        const textEl = document.createElement('span');
+        textEl.className = 'chat-toast-text';
+        textEl.textContent = String(text_txt || '');
+        bodyEl.appendChild(titleEl);
+        bodyEl.appendChild(textEl);
+        btnEl.appendChild(bodyEl);
+        btnEl.addEventListener('click', function () {
+            window.location.href = 'amigos.html';
+        });
+        boxEl.appendChild(btnEl);
+        window.setTimeout(function () {
+            if (btnEl.parentNode) {
+                btnEl.remove();
+            }
+        }, 6000);
+    }
+
+    let last_num = 0;
+    let first_boo = true;
+
+    function loadFun() {
+        window.LoginSystem.getUser().then(function (user_obj) {
+            if (!user_obj) {
+                badgeEl.hidden = true;
+                return;
+            }
+            return window.ServerFunction.call('friends_api', { action: 'badge', device: deviceFun(), label: '' }).then(function (res_obj) {
+                const total_num = Number((res_obj && res_obj.requests) || 0) + Number((res_obj && res_obj.messages) || 0);
+                badgeEl.hidden = total_num <= 0;
+                badgeEl.textContent = total_num > 99 ? '99+' : String(total_num);
+                if (!first_boo && total_num > last_num) {
+                    toastFun(Number((res_obj && res_obj.requests) || 0) > 0
+                        ? 'Tienes una nueva solicitud de amistad.'
+                        : 'Tienes mensajes privados sin leer.');
+                }
+                first_boo = false;
+                last_num = total_num;
+            }).catch(function () {
+                badgeEl.hidden = true;
+            });
+        }).catch(function () {
+            badgeEl.hidden = true;
+        });
+    }
+
+    loadFun();
+    window.setInterval(function () {
+        if (!document.hidden) {
+            loadFun();
+        }
+    }, 90000);
+});

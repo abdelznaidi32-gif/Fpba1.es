@@ -1,0 +1,54 @@
+/* Explain: Base reset and typography defaults for the chat application. */
+* {
+    box-sizing: border-box;
+}
+
+html {
+    background: var(--background-color);
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    margin: 0;
+    overflow-x: hidden;
+    background: var(--background-color);
+    color: var(--text-color);
+    font-family: var(--font-body);
+    -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p {
+    margin: 0;
+}
+
+button,
+input {
+    font-family: inherit;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+:focus-visible {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+}
+
+.chat-stream::-webkit-scrollbar,
+.chat-rooms::-webkit-scrollbar {
+    width: 8px;
+}
+
+.chat-stream::-webkit-scrollbar-thumb,
+.chat-rooms::-webkit-scrollbar-thumb {
+    background: rgba(23, 20, 43, 0.18);
+    border-radius: 999px;
+}
+
+.chat-rooms::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.18);
+}

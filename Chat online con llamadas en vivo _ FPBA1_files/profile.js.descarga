@@ -1,0 +1,337 @@
+// Explain: Handles the user profile modal for setting nickname, status, and avatar.
+document.addEventListener('DOMContentLoaded', function () {
+    const modalEl = document.getElementById('profileModal');
+    if (!modalEl) {
+        return;
+    }
+
+    const formEl = document.getElementById('profileForm');
+    const nameEl = document.getElementById('profileName');
+    const statusEl = document.getElementById('profileStatus');
+    const errorEl = document.getElementById('profileError');
+    const hintEl = document.getElementById('profileHint');
+    const previewEl = document.getElementById('profilePreview');
+    const gridEl = document.getElementById('avatarGrid');
+    const fileEl = document.getElementById('avatarFile');
+    const uploadBtn = document.getElementById('avatarUploadBtn');
+    const clearBtn = document.getElementById('avatarClearBtn');
+    const resetBtn = document.getElementById('avatarResetBtn');
+    const closeBtn = document.getElementById('profileClose');
+    const introEl = document.getElementById('profileIntro');
+    const randomBtn = document.getElementById('randomNameBtn');
+    const saveBtn = document.getElementById('profileSave');
+    const gridButtonsArr = gridEl ? Array.prototype.slice.call(gridEl.querySelectorAll('[data-avatar]')) : [];
+    const namesArr = ['Lucía', 'Mateo', 'Sofía', 'Diego', 'Carla', 'Iván', 'Nerea', 'Pablo', 'Alba', 'Bruno', 'Emma', 'Hugo', 'Marta', 'Álex'];
+
+    const draft = { nickname: '', status: '', avatarUrl: '', avatarKey: '' };
+    let firstMode = false;
+    let busy_boo = false;
+
+    function renderPreview() {
+        if (!previewEl) {
+            return;
+        }
+        previewEl.textContent = '';
+        previewEl.appendChild(window.ChatUtils.avatarEl({
+            nickname: draft.nickname,
+            avatar_url: draft.avatarUrl,
+            avatar_key: draft.avatarKey
+        }, 'avatar-lg'));
+    }
+
+    function markSelection() {
+        gridButtonsArr.forEach(function (btn_el) {
+            const same_boo = !draft.avatarUrl && String(btn_el.getAttribute('data-avatar') || '') === String(draft.avatarKey || '');
+            btn_el.classList.toggle('is-active', same_boo);
+        });
+        if (clearBtn) {
+            clearBtn.hidden = !draft.avatarUrl;
+        }
+        if (resetBtn) {
+            resetBtn.hidden = !(draft.avatarUrl || draft.avatarKey);
+        }
+    }
+
+    function showError(text_txt) {
+        if (!errorEl) {
+            return;
+        }
+        if (!text_txt) {
+            errorEl.hidden = true;
+            errorEl.textContent = '';
+            return;
+        }
+        errorEl.hidden = false;
+        errorEl.textContent = text_txt;
+    }
+
+    function showHint(text_txt) {
+        if (!hintEl) {
+            return;
+        }
+        if (!text_txt) {
+            hintEl.hidden = true;
+            hintEl.textContent = '';
+            return;
+        }
+        hintEl.hidden = false;
+        hintEl.textContent = text_txt;
+    }
+
+    function setBusy(is_busy_boo, text_txt) {
+        busy_boo = is_busy_boo;
+        if (uploadBtn) {
+            uploadBtn.disabled = is_busy_boo;
+        }
+        if (saveBtn) {
+            saveBtn.disabled = is_busy_boo;
+        }
+        if (uploadBtn) {
+            const spanEl = uploadBtn.querySelector('span');
+            if (spanEl) {
+                spanEl.textContent = is_busy_boo ? 'Subiendo…' : 'Subir una foto';
+            }
+        }
+        if (text_txt) {
+            showHint(text_txt);
+        }
+    }
+
+    function open(options_obj) {
+        const opts = options_obj || {};
+        const known_obj = opts.profile || window.ChatStore.getProfile();
+        firstMode = !!opts.first;
+        draft.nickname = String(known_obj.nickname || '');
+        draft.status = String(known_obj.status || '');
+        draft.avatarUrl = String(known_obj.avatarUrl || '');
+        draft.avatarKey = String(known_obj.avatarKey || '');
+        if (nameEl) {
+            nameEl.value = draft.nickname;
+        }
+        if (statusEl) {
+            statusEl.value = draft.status;
+        }
+        if (closeBtn) {
+            closeBtn.hidden = firstMode;
+        }
+        if (introEl) {
+            introEl.textContent = firstMode
+                ? 'Elige tu nombre, una foto o un avatar y, si quieres, un estado. Así te verán las demás personas.'
+                : 'Cambia tu nombre, tu foto o tu avatar y el estado que ven las demás personas.';
+        }
+        showError('');
+        showHint('');
+        setBusy(false, '');
+        renderPreview();
+        markSelection();
+        modalEl.classList.add('is-open');
+        window.setTimeout(function () {
+            if (nameEl) {
+                nameEl.focus();
+                if (draft.nickname) {
+                    nameEl.select();
+                }
+            }
+        }, 90);
+    }
+
+    function close() {
+        modalEl.classList.remove('is-open');
+        showError('');
+        showHint('');
+    }
+
+    function uploadImage(file_obj) {
+        return new Promise(function (resolve, reject) {
+            if (!file_obj) {
+                reject(new Error('sin-archivo'));
+                return;
+            }
+            if (file_obj.size > 5 * 1024 * 1024) {
+                reject(new Error('La foto no puede pasar de 5 MB.'));
+                return;
+            }
+            if (String(file_obj.type || '').indexOf('image/') !== 0) {
+                reject(new Error('Elige un archivo de imagen.'));
+                return;
+            }
+            const fileName_txt = file_obj.name || 'avatar.jpg';
+            const viaServer = function () {
+                return window.ServerFunction.call('chat_upload', {
+                    action: 'presign',
+                    file_name: fileName_txt,
+                    file_type: file_obj.type,
+                    file_size: file_obj.size
+                }).then(function (res_obj) {
+                    return window.fetch(res_obj.presigned_put_url, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': file_obj.type },
+                        body: file_obj
+                    }).then(function (put_res) {
+                        if (!put_res || !put_res.ok) {
+                            throw new Error('No se pudo subir la foto.');
+                        }
+                        return window.ServerFunction.call('chat_upload', {
+                            action: 'finalize',
+                            tmp_key: res_obj.tmp_key,
+                            file_name: fileName_txt,
+                            file_type: file_obj.type
+                        });
+                    }).then(function (done_obj) {
+                        if (!done_obj || !done_obj.file_url) {
+                            throw new Error('No se pudo guardar la foto.');
+                        }
+                        return done_obj.file_url;
+                    });
+                });
+            };
+            if (window.PluginsSystem && typeof window.PluginsSystem.uploadFile === 'function') {
+                window.PluginsSystem.uploadFile(file_obj).then(function (res_obj) {
+                    const url_txt = res_obj && (res_obj.file_url || (res_obj.data && res_obj.data.file_url));
+                    if (url_txt) {
+                        resolve(url_txt);
+                        return;
+                    }
+                    viaServer().then(resolve).catch(reject);
+                }).catch(function () {
+                    viaServer().then(resolve).catch(reject);
+                });
+                return;
+            }
+            viaServer().then(resolve).catch(reject);
+        });
+    }
+
+    function saveDraft() {
+        if (busy_boo) {
+            return;
+        }
+        const nick_txt = String(nameEl ? nameEl.value : '').replace(/\s+/g, ' ').trim().slice(0, 24);
+        if (nick_txt.length < 2) {
+            showError('Escribe un nombre de al menos 2 letras.');
+            if (nameEl) {
+                nameEl.focus();
+            }
+            return;
+        }
+        draft.nickname = nick_txt;
+        draft.status = String(statusEl ? statusEl.value : '').replace(/\s+/g, ' ').trim().slice(0, 48);
+        const saved_obj = window.ChatStore.saveProfile(draft);
+        draft.nickname = saved_obj.nickname;
+        draft.status = saved_obj.status;
+        draft.avatarUrl = saved_obj.avatarUrl;
+        draft.avatarKey = saved_obj.avatarKey;
+        if (window.ChatApp && typeof window.ChatApp.setProfile === 'function') {
+            window.ChatApp.setProfile(saved_obj);
+        }
+        close();
+    }
+
+    if (formEl) {
+        formEl.addEventListener('submit', function (event_obj) {
+            event_obj.preventDefault();
+            saveDraft();
+        });
+    }
+
+    if (uploadBtn) {
+        uploadBtn.addEventListener('click', function () {
+            if (fileEl) {
+                fileEl.click();
+            }
+        });
+    }
+
+    if (fileEl) {
+        fileEl.addEventListener('change', function () {
+            const file_obj = fileEl.files && fileEl.files[0] ? fileEl.files[0] : null;
+            if (!file_obj) {
+                return;
+            }
+            setBusy(true, '');
+            showHint('');
+            uploadImage(file_obj).then(function (url_txt) {
+                draft.avatarUrl = String(url_txt || '');
+                draft.avatarKey = '';
+                setBusy(false, '');
+                renderPreview();
+                markSelection();
+            }).catch(function (error_obj) {
+                setBusy(false, '');
+                showHint((error_obj && error_obj.message) ? error_obj.message : 'No se pudo subir la foto. Prueba con un avatar.');
+            }).then(function () {
+                fileEl.value = '';
+            });
+        });
+    }
+
+    if (clearBtn) {
+        clearBtn.addEventListener('click', function () {
+            draft.avatarUrl = '';
+            renderPreview();
+            markSelection();
+        });
+    }
+
+    if (resetBtn) {
+        resetBtn.addEventListener('click', function () {
+            draft.avatarUrl = '';
+            draft.avatarKey = '';
+            renderPreview();
+            markSelection();
+        });
+    }
+
+    gridButtonsArr.forEach(function (btn_el) {
+        btn_el.addEventListener('click', function () {
+            draft.avatarKey = String(btn_el.getAttribute('data-avatar') || '');
+            draft.avatarUrl = '';
+            renderPreview();
+            markSelection();
+        });
+    });
+
+    if (randomBtn) {
+        randomBtn.addEventListener('click', function () {
+            const name_txt = namesArr[Math.floor(Math.random() * namesArr.length)] + ' ' + String(Math.floor(Math.random() * 90) + 10);
+            if (nameEl) {
+                nameEl.value = name_txt;
+            }
+            draft.nickname = name_txt;
+            renderPreview();
+            markSelection();
+        });
+    }
+
+    if (closeBtn) {
+        closeBtn.addEventListener('click', close);
+    }
+
+    if (nameEl) {
+        nameEl.addEventListener('input', function () {
+            draft.nickname = nameEl.value;
+            renderPreview();
+        });
+    }
+
+    modalEl.addEventListener('keydown', function (event_obj) {
+        if (event_obj.key === 'Escape' && !firstMode) {
+            event_obj.stopPropagation();
+            close();
+        }
+    });
+
+    modalEl.addEventListener('click', function (event_obj) {
+        if (event_obj.target === modalEl && !firstMode) {
+            close();
+        }
+    });
+
+    window.ChatProfile = {
+        open: open,
+        close: close,
+        isOpen: function () {
+            return modalEl.classList.contains('is-open');
+        }
+    };
+});

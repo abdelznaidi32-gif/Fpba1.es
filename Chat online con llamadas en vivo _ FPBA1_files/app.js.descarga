@@ -1,0 +1,514 @@
+// Explain: Core utility functions for the chat app, including profile, ID, sound, and secret management.
+(function () {
+    const PROFILE_KEY = 'fpba1_profile';
+    const SETTINGS_KEY = 'fpba1_settings';
+    const UID_KEY = 'fpba1_uid';
+    const AI_UID_KEY = 'fpba1_ai_uid';
+    const SOUND_KEY = 'fpba1_sound';
+    const SECRET_KEY = 'fpba1_secret';
+    const DMS_KEY = 'fpba1_dms';
+    const AVATAR_PALETTE = ['avatar-a', 'avatar-b', 'avatar-c', 'avatar-d', 'avatar-e', 'avatar-f'];
+    const BG_LIST = ['dots', 'plain', 'grid', 'glow'];
+    const SETTINGS_DEF = {
+        theme: 'light',
+        accent: '',
+        background: 'dots',
+        sound: 'ping',
+        soundOn: true,
+        mutedRooms: []
+    };
+
+    function uuidFun() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return window.crypto.randomUUID();
+        }
+        return String(Date.now()) + '-' + Math.random().toString(16).slice(2);
+    }
+
+    function textFun(value_txt, max_num) {
+        return String(value_txt === null || value_txt === undefined ? '' : value_txt).replace(/\s+/g, ' ').trim().slice(0, max_num);
+    }
+
+    function initialsFun(name_txt) {
+        const parts_arr = String(name_txt || '').trim().split(/\s+/);
+        const clean_arr = [];
+        for (let i = 0; i < parts_arr.length; i += 1) {
+            if (parts_arr[i]) {
+                clean_arr.push(parts_arr[i]);
+            }
+        }
+        if (!clean_arr.length) {
+            return '?';
+        }
+        if (clean_arr.length === 1) {
+            return clean_arr[0].slice(0, 2).toUpperCase();
+        }
+        return (clean_arr[0].charAt(0) + clean_arr[1].charAt(0)).toUpperCase();
+    }
+
+    function hashFun(text_txt) {
+        const str_txt = String(text_txt || '');
+        let total_num = 0;
+        for (let i = 0; i < str_txt.length; i += 1) {
+            total_num = (total_num * 31 + str_txt.charCodeAt(i)) % 100003;
+        }
+        return total_num;
+    }
+
+    function parseDateFun(value_txt) {
+        const str_txt = String(value_txt || '');
+        if (!str_txt) {
+            return null;
+        }
+        let date_obj = new Date(str_txt);
+        if (!isNaN(date_obj.getTime())) {
+            return date_obj;
+        }
+        const full_arr = str_txt.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+        if (full_arr) {
+            date_obj = new Date(Number(full_arr[1]), Number(full_arr[2]) - 1, Number(full_arr[3]), Number(full_arr[4]), Number(full_arr[5]), Number(full_arr[6] || 0));
+            if (!isNaN(date_obj.getTime())) {
+                return date_obj;
+            }
+        }
+        const hour_arr = str_txt.match(/(\d{2}):(\d{2})/);
+        if (hour_arr) {
+            const now_obj = new Date();
+            return new Date(now_obj.getFullYear(), now_obj.getMonth(), now_obj.getDate(), Number(hour_arr[1]), Number(hour_arr[2]), 0);
+        }
+        return null;
+    }
+
+    function formatTimeFun(value_txt) {
+        const date_obj = parseDateFun(value_txt);
+        if (!date_obj) {
+            return '';
+        }
+        return date_obj.toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function fullStampFun(value_txt) {
+        const date_obj = parseDateFun(value_txt);
+        if (!date_obj) {
+            return '';
+        }
+        return date_obj.toLocaleString('es-ES', {
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+    }
+
+    function dayKeyFun(value_txt) {
+        const date_obj = (value_txt instanceof Date) ? value_txt : parseDateFun(value_txt);
+        if (!date_obj) {
+            return '';
+        }
+        return date_obj.getFullYear() + '-' + String(date_obj.getMonth() + 1).padStart(2, '0') + '-' + String(date_obj.getDate()).padStart(2, '0');
+    }
+
+    function dayLabelFun(value_txt) {
+        const date_obj = (value_txt instanceof Date) ? value_txt : parseDateFun(value_txt);
+        if (!date_obj) {
+            return '';
+        }
+        const now_obj = new Date();
+        const today_obj = new Date(now_obj.getFullYear(), now_obj.getMonth(), now_obj.getDate());
+        const that_obj = new Date(date_obj.getFullYear(), date_obj.getMonth(), date_obj.getDate());
+        const diff_num = Math.round((today_obj.getTime() - that_obj.getTime()) / 86400000);
+        if (diff_num === 0) {
+            return 'Hoy';
+        }
+        if (diff_num === 1) {
+            return 'Ayer';
+        }
+        const options_obj = { day: 'numeric', month: 'long' };
+        if (date_obj.getFullYear() !== now_obj.getFullYear()) {
+            options_obj.year = 'numeric';
+        }
+        return date_obj.toLocaleDateString('es-ES', options_obj);
+    }
+
+    function avatarElFun(profile_obj, extra_class_txt) {
+        const prof_obj = profile_obj || {};
+        const el = document.createElement('span');
+        el.className = 'avatar-el' + (extra_class_txt ? ' ' + extra_class_txt : '');
+        if (prof_obj.avatar_url) {
+            const imgEl = document.createElement('img');
+            imgEl.className = 'avatar-img';
+            imgEl.alt = '';
+            imgEl.loading = 'lazy';
+            imgEl.sizes = '44px';
+            imgEl.src = String(prof_obj.avatar_url);
+            el.appendChild(imgEl);
+            return el;
+        }
+        if (prof_obj.avatar_key) {
+            const emojiEl = document.createElement('span');
+            emojiEl.className = 'avatar-emoji';
+            emojiEl.textContent = String(prof_obj.avatar_key);
+            el.appendChild(emojiEl);
+            el.classList.add('avatar-emoji-bg');
+            return el;
+        }
+        const nick_txt = String(prof_obj.nickname || '');
+        el.classList.add(AVATAR_PALETTE[hashFun(nick_txt) % AVATAR_PALETTE.length]);
+        el.classList.add('avatar-initials');
+        el.textContent = initialsFun(nick_txt);
+        return el;
+    }
+
+    function renderBodyFun(el, text_txt) {
+        const str_txt = String(text_txt || '');
+        const re = /@[0-9A-Za-zÁÉÍÓÚÜÑáéíóúüñ._-]{2,24}/g;
+        let last_num = 0;
+        let match_obj = re.exec(str_txt);
+        while (match_obj !== null) {
+            if (match_obj.index > last_num) {
+                el.appendChild(document.createTextNode(str_txt.slice(last_num, match_obj.index)));
+            }
+            const spanEl = document.createElement('span');
+            spanEl.className = 'mention';
+            spanEl.textContent = match_obj[0];
+            el.appendChild(spanEl);
+            last_num = match_obj.index + match_obj[0].length;
+            match_obj = re.exec(str_txt);
+        }
+        if (last_num < str_txt.length) {
+            el.appendChild(document.createTextNode(str_txt.slice(last_num)));
+        }
+    }
+
+    window.ChatUtils = {
+        initials: initialsFun,
+        hash: hashFun,
+        parseDate: parseDateFun,
+        formatTime: formatTimeFun,
+        fullStamp: fullStampFun,
+        dayKey: dayKeyFun,
+        dayLabel: dayLabelFun,
+        avatarEl: avatarElFun,
+        renderBody: renderBodyFun
+    };
+
+    window.ChatStore = {
+        getProfile: function () {
+            const empty_obj = { nickname: '', status: '', avatarUrl: '', avatarKey: '' };
+            try {
+                const raw_txt = window.localStorage.getItem(PROFILE_KEY) || '';
+                if (!raw_txt) {
+                    return empty_obj;
+                }
+                const parsed_obj = JSON.parse(raw_txt) || {};
+                return {
+                    nickname: textFun(parsed_obj.nickname, 24),
+                    status: textFun(parsed_obj.status, 48),
+                    avatarUrl: String(parsed_obj.avatarUrl || '').slice(0, 700),
+                    avatarKey: String(parsed_obj.avatarKey || '').slice(0, 12)
+                };
+            } catch (error_obj) {
+                return empty_obj;
+            }
+        },
+        saveProfile: function (profile_obj) {
+            const clean_obj = {
+                nickname: textFun(profile_obj && profile_obj.nickname, 24),
+                status: textFun(profile_obj && profile_obj.status, 48),
+                avatarUrl: String((profile_obj && profile_obj.avatarUrl) || '').slice(0, 700),
+                avatarKey: String((profile_obj && profile_obj.avatarKey) || '').slice(0, 12)
+            };
+            try {
+                window.localStorage.setItem(PROFILE_KEY, JSON.stringify(clean_obj));
+            } catch (error_obj) {
+                return clean_obj;
+            }
+            return clean_obj;
+        },
+        getSettings: function () {
+            const out_obj = Object.assign({}, SETTINGS_DEF);
+            try {
+                const raw_txt = window.localStorage.getItem(SETTINGS_KEY) || '';
+                if (!raw_txt) {
+                    out_obj.soundOn = window.localStorage.getItem(SOUND_KEY) !== 'off';
+                    return out_obj;
+                }
+                const parsed_obj = JSON.parse(raw_txt) || {};
+                if (parsed_obj.theme === 'dark') {
+                    out_obj.theme = 'dark';
+                }
+                if (typeof parsed_obj.accent === 'string') {
+                    out_obj.accent = parsed_obj.accent.slice(0, 20);
+                }
+                if (BG_LIST.indexOf(String(parsed_obj.background)) !== -1) {
+                    out_obj.background = String(parsed_obj.background);
+                }
+                if (['ping', 'pop', 'chime', 'none'].indexOf(String(parsed_obj.sound)) !== -1) {
+                    out_obj.sound = String(parsed_obj.sound);
+                }
+                out_obj.soundOn = parsed_obj.soundOn !== false;
+                if (Array.isArray(parsed_obj.mutedRooms)) {
+                    out_obj.mutedRooms = parsed_obj.mutedRooms.map(function (item_txt) {
+                        return String(item_txt).slice(0, 60);
+                    }).slice(0, 40);
+                }
+                return out_obj;
+            } catch (error_obj) {
+                return out_obj;
+            }
+        },
+        saveSettings: function (settings_obj) {
+            const clean_obj = Object.assign({}, SETTINGS_DEF, settings_obj || {});
+            try {
+                window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(clean_obj));
+                window.localStorage.setItem(SOUND_KEY, clean_obj.soundOn ? 'on' : 'off');
+            } catch (error_obj) {
+                return clean_obj;
+            }
+            return clean_obj;
+        },
+        patchSettings: function (patch_obj) {
+            return window.ChatStore.saveSettings(Object.assign({}, window.ChatStore.getSettings(), patch_obj || {}));
+        },
+        isMuted: function (key_txt) {
+            const set_obj = window.ChatStore.getSettings();
+            return set_obj.mutedRooms.indexOf(String(key_txt)) !== -1;
+        },
+        toggleMuted: function (key_txt) {
+            const set_obj = window.ChatStore.getSettings();
+            const idx_num = set_obj.mutedRooms.indexOf(String(key_txt));
+            if (idx_num === -1) {
+                set_obj.mutedRooms.push(String(key_txt));
+            } else {
+                set_obj.mutedRooms.splice(idx_num, 1);
+            }
+            window.ChatStore.saveSettings(set_obj);
+            return idx_num === -1;
+        },
+        getUid: function () {
+            try {
+                let uid_txt = window.sessionStorage.getItem(UID_KEY) || '';
+                if (!uid_txt) {
+                    uid_txt = 'user-' + uuidFun();
+                    window.sessionStorage.setItem(UID_KEY, uid_txt);
+                }
+                return uid_txt;
+            } catch (error_obj) {
+                return 'user-' + uuidFun();
+            }
+        },
+        getAiUid: function () {
+            try {
+                let uid_txt = window.localStorage.getItem(AI_UID_KEY) || '';
+                if (!uid_txt) {
+                    uid_txt = 'ai-' + uuidFun();
+                    window.localStorage.setItem(AI_UID_KEY, uid_txt);
+                }
+                return uid_txt;
+            } catch (error_obj) {
+                return 'ai-local';
+            }
+        },
+        getSecret: function () {
+            try {
+                let secret_txt = window.sessionStorage.getItem(SECRET_KEY) || '';
+                if (!secret_txt || secret_txt.length < 24) {
+                    secret_txt = (uuidFun() + uuidFun()).replace(/-/g, '');
+                    window.sessionStorage.setItem(SECRET_KEY, secret_txt);
+                }
+                return secret_txt;
+            } catch (error_obj) {
+                return (uuidFun() + uuidFun()).replace(/-/g, '');
+            }
+        },
+        getSound: function () {
+            return window.ChatStore.getSettings().soundOn;
+        },
+        saveSound: function (on_boo) {
+            window.ChatStore.patchSettings({ soundOn: !!on_boo });
+        },
+        getConversations: function () {
+            try {
+                const raw_txt = window.sessionStorage.getItem(DMS_KEY) || '';
+                if (!raw_txt) {
+                    return {};
+                }
+                const parsed_obj = JSON.parse(raw_txt);
+                if (!parsed_obj || typeof parsed_obj !== 'object') {
+                    return {};
+                }
+                return parsed_obj;
+            } catch (error_obj) {
+                return {};
+            }
+        },
+        saveConversations: function (obj) {
+            try {
+                const keys_arr = Object.keys(obj || {});
+                if (keys_arr.length > 12) {
+                    keys_arr.slice(0, keys_arr.length - 12).forEach(function (key_txt) {
+                        delete obj[key_txt];
+                    });
+                }
+                window.sessionStorage.setItem(DMS_KEY, JSON.stringify(obj || {}));
+            } catch (error_obj) {
+                return;
+            }
+        }
+    };
+
+    window.ChatTheme = {
+        apply: function (settings_obj) {
+            const set_obj = settings_obj || window.ChatStore.getSettings();
+            const root_el = document.documentElement;
+            root_el.setAttribute('data-theme', set_obj.theme === 'dark' ? 'dark' : 'light');
+            if (set_obj.accent) {
+                root_el.style.setProperty('--my-bubble', set_obj.accent);
+            } else {
+                root_el.style.removeProperty('--my-bubble');
+            }
+            const wrap_el = document.querySelector('.chat-stream-wrap');
+            if (wrap_el) {
+                BG_LIST.forEach(function (cls_txt) {
+                    wrap_el.classList.remove('bg-' + cls_txt);
+                });
+                wrap_el.classList.add('bg-' + set_obj.background);
+            }
+            const icon_el = document.getElementById('themeIcon');
+            if (icon_el) {
+                icon_el.className = set_obj.theme === 'dark' ? 'fa-solid fa-sun' : 'fa-solid fa-moon';
+            }
+            const label_el = document.getElementById('themeLabel');
+            if (label_el) {
+                label_el.textContent = set_obj.theme === 'dark' ? 'Modo claro' : 'Modo oscuro';
+            }
+            const themeBtn = document.getElementById('themeBtn');
+            if (themeBtn) {
+                themeBtn.setAttribute('aria-pressed', set_obj.theme === 'dark' ? 'true' : 'false');
+            }
+        }
+    };
+
+    let audioCtxObj = null;
+
+    function ctxFun() {
+        if (audioCtxObj && audioCtxObj.state !== 'closed') {
+            return audioCtxObj;
+        }
+        if (!window.AudioContext) {
+            return null;
+        }
+        try {
+            audioCtxObj = new window.AudioContext();
+        } catch (error_obj) {
+            audioCtxObj = null;
+        }
+        return audioCtxObj;
+    }
+
+    function toneFun(ctx_obj, freq_num, start_num, dur_num, type_txt, vol_num) {
+        const oscEl = ctx_obj.createOscillator();
+        const gainEl = ctx_obj.createGain();
+        oscEl.type = type_txt || 'sine';
+        oscEl.frequency.value = freq_num;
+        gainEl.gain.setValueAtTime(0.0001, start_num);
+        gainEl.gain.exponentialRampToValueAtTime(vol_num || 0.08, start_num + 0.02);
+        gainEl.gain.exponentialRampToValueAtTime(0.0001, start_num + dur_num);
+        oscEl.connect(gainEl).connect(ctx_obj.destination);
+        oscEl.start(start_num);
+        oscEl.stop(start_num + dur_num + 0.05);
+    }
+
+    window.ChatSound = {
+        prime: function () {
+            const ctx_obj = ctxFun();
+            if (ctx_obj && ctx_obj.state === 'suspended') {
+                ctx_obj.resume().catch(function () {});
+            }
+        },
+        play: function (name_txt) {
+            const set_obj = window.ChatStore.getSettings();
+            if (!set_obj.soundOn) {
+                return;
+            }
+            const kind_txt = name_txt || set_obj.sound;
+            if (kind_txt === 'none') {
+                return;
+            }
+            const ctx_obj = ctxFun();
+            if (!ctx_obj || ctx_obj.state === 'suspended') {
+                return;
+            }
+            try {
+                const now_num = ctx_obj.currentTime + 0.01;
+                if (kind_txt === 'pop') {
+                    toneFun(ctx_obj, 320, now_num, 0.16, 'sine', 0.09);
+                    return;
+                }
+                if (kind_txt === 'chime') {
+                    toneFun(ctx_obj, 660, now_num, 0.24, 'sine', 0.07);
+                    toneFun(ctx_obj, 880, now_num + 0.11, 0.26, 'sine', 0.07);
+                    toneFun(ctx_obj, 1320, now_num + 0.22, 0.3, 'sine', 0.06);
+                    return;
+                }
+                toneFun(ctx_obj, 880, now_num, 0.24, 'sine', 0.08);
+                toneFun(ctx_obj, 1180, now_num + 0.09, 0.26, 'sine', 0.07);
+            } catch (error_obj) {
+                return;
+            }
+        }
+    };
+
+    window.ChatUpload = {
+        upload: function (file_obj) {
+            return new Promise(function (resolve, reject) {
+                if (!file_obj) {
+                    reject(new Error('No hay ningún archivo.'));
+                    return;
+                }
+                if (file_obj.size > 20 * 1024 * 1024) {
+                    reject(new Error('El archivo no puede pasar de 20 MB.'));
+                    return;
+                }
+                if (!window.ServerFunction || typeof window.ServerFunction.call !== 'function') {
+                    reject(new Error('La subida no está disponible ahora mismo.'));
+                    return;
+                }
+                const fileName_txt = file_obj.name || 'archivo';
+                const type_txt = file_obj.type || 'application/octet-stream';
+                window.ServerFunction.call('chat_upload', {
+                    action: 'presign',
+                    file_name: fileName_txt,
+                    file_type: type_txt,
+                    file_size: file_obj.size
+                }).then(function (res_obj) {
+                    return window.fetch(res_obj.presigned_put_url, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': type_txt },
+                        body: file_obj
+                    }).then(function (put_res) {
+                        if (!put_res || !put_res.ok) {
+                            throw new Error('No se pudo subir el archivo.');
+                        }
+                        return window.ServerFunction.call('chat_upload', {
+                            action: 'finalize',
+                            tmp_key: res_obj.tmp_key,
+                            file_name: fileName_txt,
+                            file_type: type_txt
+                        });
+                    });
+                }).then(function (done_obj) {
+                    if (!done_obj || !done_obj.file_url) {
+                        throw new Error('No se pudo guardar el archivo.');
+                    }
+                    resolve({ url: done_obj.file_url, name: fileName_txt, type: type_txt });
+                }).catch(function (error_obj) {
+                    reject(error_obj instanceof Error ? error_obj : new Error('No se pudo subir el archivo.'));
+                });
+            });
+        }
+    };
+
+    window.ChatTheme.apply();
+})();

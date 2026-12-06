@@ -1,0 +1,759 @@
+// Explain: Manages voice and video call functionality.
+document.addEventListener('DOMContentLoaded', function () {
+    const stageEl = document.getElementById('callStage');
+    const tilesEl = document.getElementById('callTiles');
+    if (!stageEl || !tilesEl) {
+        return;
+    }
+
+    const chat = window.ChatApp || null;
+    const callBtn = document.getElementById('callBtn');
+    const videoCallBtn = document.getElementById('videoCallBtn');
+    const titleEl = document.getElementById('callTitle');
+    const timerEl = document.getElementById('callTimer');
+    const countEl = document.getElementById('callCount');
+    const hintEl = document.getElementById('callHint');
+    const incomingEl = document.getElementById('callIncoming');
+    const incomingTextEl = document.getElementById('callIncomingText');
+    const joinBtn = document.getElementById('callJoinBtn');
+    const ignoreBtn = document.getElementById('callIgnoreBtn');
+    const muteBtn = document.getElementById('callMuteBtn');
+    const camBtn = document.getElementById('callCamBtn');
+    const hangBtn = document.getElementById('callHangBtn');
+
+    const peersMap = new Map();
+    const sdpBufferMap = new Map();
+    const SDP_CHUNK_NUM = 1200;
+    const ICE_CONFIG = {
+        iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun.cloudflare.com:3478' }
+        ]
+    };
+    const callState = {
+        active: false,
+        callId: '',
+        video: false,
+        localStream: null,
+        muted: false,
+        camOff: false,
+        invite: null,
+        timerId: 0,
+        startedAt: 0,
+        selfUi: null
+    };
+
+    const mediaReady_boo = !!(window.navigator && window.navigator.mediaDevices && window.navigator.mediaDevices.getUserMedia && window.RTCPeerConnection);
+    if (!mediaReady_boo) {
+        if (callBtn) {
+            callBtn.hidden = true;
+        }
+        if (videoCallBtn) {
+            videoCallBtn.hidden = true;
+        }
+        return;
+    }
+
+    function myIdFun() {
+        return chat ? chat.getUserId() : 'user-anonimo';
+    }
+
+    function nickFun() {
+        const name_txt = chat ? chat.getNickname() : '';
+        return name_txt || 'Invitado';
+    }
+
+    function publishFun(event_txt, payload_obj) {
+        if (!chat) {
+            return;
+        }
+        chat.publish(event_txt, payload_obj);
+    }
+
+    function hintFun(text_txt) {
+        if (hintEl) {
+            hintEl.textContent = text_txt;
+        }
+    }
+
+    function clockFun(ms_num) {
+        const total_num = Math.max(0, Math.floor(ms_num / 1000));
+        return Math.floor(total_num / 60) + ':' + String(total_num % 60).padStart(2, '0');
+    }
+
+    function updateCountFun() {
+        if (countEl) {
+            countEl.textContent = String(tilesEl.children.length);
+        }
+    }
+
+    function startTimerFun() {
+        window.clearInterval(callState.timerId);
+        callState.startedAt = Date.now();
+        if (timerEl) {
+            timerEl.textContent = '0:00';
+        }
+        callState.timerId = window.setInterval(function () {
+            if (timerEl) {
+                timerEl.textContent = clockFun(Date.now() - callState.startedAt);
+            }
+        }, 1000);
+    }
+
+    function makeTileFun(peerId_txt, name_txt, isSelf_boo) {
+        const tileEl = document.createElement('div');
+        tileEl.className = 'call-tile';
+        tileEl.setAttribute('data-peer', peerId_txt);
+        if (isSelf_boo) {
+            tileEl.classList.add('is-self');
+        }
+
+        const videoEl = document.createElement('video');
+        videoEl.className = 'call-video';
+        videoEl.autoplay = true;
+        videoEl.playsInline = true;
+        videoEl.muted = true;
+        videoEl.hidden = true;
+
+        const avatarEl = document.createElement('div');
+        avatarEl.className = 'call-avatar';
+        avatarEl.textContent = window.ChatUtils ? window.ChatUtils.initials(name_txt) : '?';
+
+        const nameEl = document.createElement('p');
+        nameEl.className = 'call-name';
+        nameEl.textContent = isSelf_boo ? (name_txt + ' (tú)') : name_txt;
+
+        const badgeEl = document.createElement('span');
+        badgeEl.className = 'call-badge';
+        badgeEl.hidden = true;
+
+        tileEl.appendChild(videoEl);
+        tileEl.appendChild(avatarEl);
+        tileEl.appendChild(nameEl);
+        tileEl.appendChild(badgeEl);
+        tilesEl.appendChild(tileEl);
+        return { tile: tileEl, video: videoEl, avatar: avatarEl, name: nameEl, badge: badgeEl };
+    }
+
+    function playVideoFun(ui_obj, stream_obj) {
+        if (!ui_obj || !stream_obj) {
+            return;
+        }
+        ui_obj.video.srcObject = stream_obj;
+        ui_obj.video.hidden = false;
+        ui_obj.avatar.hidden = true;
+        const playObj = ui_obj.video.play();
+        if (playObj && playObj.catch) {
+            playObj.catch(function () {});
+        }
+    }
+
+    function addSelfTileFun() {
+        const ui = makeTileFun(myIdFun(), nickFun(), true);
+        callState.selfUi = ui;
+        const stream_obj = callState.localStream;
+        if (stream_obj && stream_obj.getVideoTracks().length) {
+            playVideoFun(ui, stream_obj);
+        }
+        updateCountFun();
+    }
+
+    function closePeerFun(peerObj) {
+        try {
+            peerObj.pc.onicecandidate = null;
+            peerObj.pc.ontrack = null;
+            peerObj.pc.onconnectionstatechange = null;
+            peerObj.pc.close();
+        } catch (error_obj) {
+            if (window.console && window.console.warn) {
+                window.console.warn(error_obj);
+            }
+        }
+        peerObj.audioEl.srcObject = null;
+        peerObj.ui.video.srcObject = null;
+        if (peerObj.ui.tile.parentNode) {
+            peerObj.ui.tile.remove();
+        }
+        updateCountFun();
+    }
+
+    function endCallFun(notice_txt) {
+        if (!callState.active) {
+            return;
+        }
+        publishFun('call-leave', { callId: callState.callId, from: myIdFun() });
+        peersMap.forEach(function (peerObj) {
+            closePeerFun(peerObj);
+        });
+        peersMap.clear();
+        sdpBufferMap.clear();
+        if (callState.localStream) {
+            callState.localStream.getTracks().forEach(function (track_obj) {
+                track_obj.stop();
+            });
+        }
+        callState.localStream = null;
+        callState.active = false;
+        callState.callId = '';
+        callState.muted = false;
+        callState.camOff = false;
+        callState.selfUi = null;
+        window.clearInterval(callState.timerId);
+        callState.timerId = 0;
+        tilesEl.textContent = '';
+        stageEl.hidden = true;
+        if (muteBtn) {
+            muteBtn.classList.remove('is-active');
+        }
+        if (camBtn) {
+            camBtn.classList.remove('is-active');
+        }
+        if (notice_txt) {
+            if (chat) {
+                chat.setStatus(notice_txt, false);
+            } else {
+                hintFun(notice_txt);
+            }
+        }
+    }
+
+    function removePeerFun(peerId_txt, keepCall_boo) {
+        const peerObj = peersMap.get(peerId_txt);
+        if (!peerObj) {
+            return;
+        }
+        closePeerFun(peerObj);
+        peersMap.delete(peerId_txt);
+        updateCountFun();
+        if (!keepCall_boo && callState.active && peersMap.size === 0) {
+            endCallFun('La llamada ha terminado.');
+        }
+    }
+
+    function addLocalTracksFun(peerObj) {
+        if (peerObj.tracksAdded || !callState.localStream) {
+            return;
+        }
+        peerObj.tracksAdded = true;
+        callState.localStream.getTracks().forEach(function (track_obj) {
+            peerObj.pc.addTrack(track_obj, callState.localStream);
+        });
+    }
+
+    function flushIceFun(peerObj) {
+        const list_arr = peerObj.pendingIce || [];
+        peerObj.pendingIce = [];
+        list_arr.forEach(function (candidate_obj) {
+            peerObj.pc.addIceCandidate(candidate_obj).catch(function () {});
+        });
+    }
+
+    function ensurePeerFun(peerId_txt, name_txt, video_boo) {
+        let peerObj = peersMap.get(peerId_txt);
+        if (peerObj) {
+            return peerObj;
+        }
+        const ui = makeTileFun(peerId_txt, name_txt || 'Invitado', false);
+        const audioEl = document.createElement('audio');
+        audioEl.autoplay = true;
+        audioEl.hidden = true;
+        ui.tile.appendChild(audioEl);
+
+        const pc = new window.RTCPeerConnection(ICE_CONFIG);
+        peerObj = {
+            id: peerId_txt,
+            name: name_txt || 'Invitado',
+            video: !!video_boo,
+            pc: pc,
+            ui: ui,
+            audioEl: audioEl,
+            tracksAdded: false,
+            pendingIce: [],
+            stream: null
+        };
+        peersMap.set(peerId_txt, peerObj);
+
+        pc.onicecandidate = function (event_obj) {
+            if (event_obj.candidate) {
+                const candidate_obj = event_obj.candidate.toJSON ? event_obj.candidate.toJSON() : event_obj.candidate;
+                publishFun('call-ice', { callId: callState.callId, from: myIdFun(), to: peerId_txt, candidate: candidate_obj });
+            }
+        };
+
+        pc.ontrack = function (event_obj) {
+            const stream_obj = (event_obj.streams && event_obj.streams[0]) ? event_obj.streams[0] : null;
+            if (!stream_obj) {
+                return;
+            }
+            peerObj.stream = stream_obj;
+            peerObj.audioEl.srcObject = stream_obj;
+            const playObj = peerObj.audioEl.play();
+            if (playObj && playObj.catch) {
+                playObj.catch(function () {});
+            }
+            if (event_obj.track && event_obj.track.kind === 'video') {
+                playVideoFun(peerObj.ui, stream_obj);
+            }
+        };
+
+        pc.onconnectionstatechange = function () {
+            if (pc.connectionState === 'failed') {
+                removePeerFun(peerId_txt, true);
+            }
+        };
+
+        updateCountFun();
+        return peerObj;
+    }
+
+    function publishSdpFun(kind_txt, peerId_txt, sdp_obj, extra_obj) {
+        const full_txt = String((sdp_obj && sdp_obj.sdp) || '');
+        if (!full_txt) {
+            return;
+        }
+        const base_obj = Object.assign({
+            callId: callState.callId,
+            from: myIdFun(),
+            to: peerId_txt
+        }, extra_obj || {});
+        if (full_txt.length <= SDP_CHUNK_NUM) {
+            publishFun('call-' + kind_txt, Object.assign({ sdp: { type: sdp_obj.type, sdp: full_txt } }, base_obj));
+            return;
+        }
+        const sdpId_txt = kind_txt + '-' + Date.now() + '-' + Math.random().toString(16).slice(2, 8);
+        const total_num = Math.ceil(full_txt.length / SDP_CHUNK_NUM);
+        for (let i = 0; i < total_num; i += 1) {
+            publishFun('call-sdp-part', Object.assign({
+                sdpId: sdpId_txt,
+                sdpKind: kind_txt,
+                index: i,
+                total: total_num,
+                type: sdp_obj.type,
+                part: full_txt.slice(i * SDP_CHUNK_NUM, (i + 1) * SDP_CHUNK_NUM)
+            }, base_obj));
+        }
+    }
+
+    function startOfferFun(peerId_txt, name_txt, video_boo) {
+        const peerObj = ensurePeerFun(peerId_txt, name_txt, video_boo);
+        addLocalTracksFun(peerObj);
+        peerObj.pc.createOffer().then(function (offer_obj) {
+            return peerObj.pc.setLocalDescription(offer_obj).then(function () {
+                publishSdpFun('offer', peerId_txt, { type: offer_obj.type, sdp: offer_obj.sdp }, { nickname: nickFun(), video: callState.video });
+            });
+        }).catch(function () {
+            removePeerFun(peerId_txt, true);
+        });
+    }
+
+    function handleOfferFun(payload_obj) {
+        const peerObj = ensurePeerFun(payload_obj.from, payload_obj.nickname, payload_obj.video);
+        const sdp_obj = payload_obj.sdp || {};
+        if (!sdp_obj.sdp) {
+            return;
+        }
+        peerObj.pc.setRemoteDescription({ type: sdp_obj.type || 'offer', sdp: sdp_obj.sdp }).then(function () {
+            flushIceFun(peerObj);
+            addLocalTracksFun(peerObj);
+            return peerObj.pc.createAnswer();
+        }).then(function (answer_obj) {
+            return peerObj.pc.setLocalDescription(answer_obj).then(function () {
+                publishSdpFun('answer', payload_obj.from, { type: answer_obj.type, sdp: answer_obj.sdp }, { nickname: nickFun(), video: callState.video });
+            });
+        }).catch(function () {
+            removePeerFun(payload_obj.from, true);
+        });
+    }
+
+    function handleAnswerFun(payload_obj) {
+        const peerObj = peersMap.get(String(payload_obj.from || ''));
+        const sdp_obj = payload_obj.sdp || {};
+        if (!peerObj || !sdp_obj.sdp) {
+            return;
+        }
+        peerObj.pc.setRemoteDescription({ type: sdp_obj.type || 'answer', sdp: sdp_obj.sdp }).then(function () {
+            flushIceFun(peerObj);
+        }).catch(function () {});
+    }
+
+    function handleIceFun(payload_obj) {
+        const peerObj = peersMap.get(String(payload_obj.from || ''));
+        if (!peerObj || !payload_obj.candidate) {
+            return;
+        }
+        if (!peerObj.pc.remoteDescription || !peerObj.pc.remoteDescription.type) {
+            peerObj.pendingIce.push(payload_obj.candidate);
+            return;
+        }
+        peerObj.pc.addIceCandidate(payload_obj.candidate).catch(function () {});
+    }
+
+    function handleSdpPartFun(payload_obj) {
+        const sdpId_txt = String(payload_obj.sdpId || '');
+        if (!sdpId_txt) {
+            return;
+        }
+        let buf_obj = sdpBufferMap.get(sdpId_txt);
+        if (!buf_obj) {
+            buf_obj = {
+                parts: new Array(Number(payload_obj.total) || 0),
+                got: 0,
+                total: Number(payload_obj.total) || 1,
+                kind: String(payload_obj.sdpKind || 'offer'),
+                from: String(payload_obj.from || ''),
+                nickname: payload_obj.nickname,
+                video: payload_obj.video,
+                type: payload_obj.type
+            };
+            sdpBufferMap.set(sdpId_txt, buf_obj);
+        }
+        const idx_num = Number(payload_obj.index) || 0;
+        if (buf_obj.parts[idx_num] === undefined) {
+            buf_obj.parts[idx_num] = String(payload_obj.part || '');
+            buf_obj.got += 1;
+        }
+        if (buf_obj.got >= buf_obj.total) {
+            sdpBufferMap.delete(sdpId_txt);
+            const full_txt = buf_obj.parts.join('');
+            const payload_full = {
+                callId: payload_obj.callId,
+                from: buf_obj.from,
+                to: myIdFun(),
+                nickname: buf_obj.nickname,
+                video: buf_obj.video,
+                sdp: { type: buf_obj.type, sdp: full_txt }
+            };
+            if (buf_obj.kind === 'answer') {
+                handleAnswerFun(payload_full);
+            } else {
+                handleOfferFun(payload_full);
+            }
+        }
+    }
+
+    function maybeOfferFun(payload_obj) {
+        if (!callState.active || payload_obj.callId !== callState.callId) {
+            return;
+        }
+        const from_txt = String(payload_obj.from || '');
+        if (!from_txt || from_txt === myIdFun()) {
+            return;
+        }
+        if (peersMap.has(from_txt)) {
+            return;
+        }
+        if (myIdFun() >= from_txt) {
+            return;
+        }
+        startOfferFun(from_txt, payload_obj.nickname, payload_obj.video);
+    }
+
+    function onSignalFun(event_txt, payload_obj) {
+        if (!payload_obj) {
+            return;
+        }
+        const to_txt = String(payload_obj.to || '');
+        if (to_txt && to_txt !== myIdFun()) {
+            return;
+        }
+
+        if (event_txt === 'call-invite') {
+            if (callState.active) {
+                return;
+            }
+            callState.invite = payload_obj;
+            if (incomingTextEl) {
+                incomingTextEl.textContent = (payload_obj.nickname || 'Alguien') + (payload_obj.video ? ' ha empezado una videollamada en esta sala.' : ' ha empezado una llamada de voz en esta sala.');
+            }
+            if (incomingEl) {
+                incomingEl.hidden = false;
+            }
+            return;
+        }
+
+        if (event_txt === 'call-join') {
+            if (!callState.active || payload_obj.callId !== callState.callId) {
+                return;
+            }
+            if (String(payload_obj.from || '') === myIdFun()) {
+                return;
+            }
+            publishFun('call-here', {
+                callId: callState.callId,
+                from: myIdFun(),
+                to: String(payload_obj.from || ''),
+                nickname: nickFun(),
+                video: callState.video
+            });
+            hintFun('Hay alguien más en la llamada.');
+            maybeOfferFun(payload_obj);
+            return;
+        }
+
+        if (event_txt === 'call-here') {
+            maybeOfferFun(payload_obj);
+            return;
+        }
+
+        if (event_txt === 'call-offer') {
+            if (!callState.active || payload_obj.callId !== callState.callId) {
+                return;
+            }
+            handleOfferFun(payload_obj);
+            return;
+        }
+
+        if (event_txt === 'call-answer') {
+            if (!callState.active || payload_obj.callId !== callState.callId) {
+                return;
+            }
+            handleAnswerFun(payload_obj);
+            return;
+        }
+
+        if (event_txt === 'call-ice') {
+            if (!callState.active || payload_obj.callId !== callState.callId) {
+                return;
+            }
+            handleIceFun(payload_obj);
+            return;
+        }
+
+        if (event_txt === 'call-sdp-part') {
+            if (!callState.active || payload_obj.callId !== callState.callId) {
+                return;
+            }
+            handleSdpPartFun(payload_obj);
+            return;
+        }
+
+        if (event_txt === 'call-leave') {
+            if (!callState.active) {
+                return;
+            }
+            removePeerFun(String(payload_obj.from || ''), false);
+            return;
+        }
+
+        if (event_txt === 'call-state') {
+            const peerObj = peersMap.get(String(payload_obj.from || ''));
+            if (!peerObj) {
+                return;
+            }
+            if (peerObj.ui.badge) {
+                if (payload_obj.mute) {
+                    peerObj.ui.badge.hidden = false;
+                    peerObj.ui.badge.textContent = 'Silenciado';
+                } else {
+                    peerObj.ui.badge.hidden = true;
+                    peerObj.ui.badge.textContent = '';
+                }
+            }
+        }
+    }
+
+    function getMediaFun(withVideo_boo) {
+        return window.navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true },
+            video: withVideo_boo ? { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' } : false
+        });
+    }
+
+    function beginCallFun(stream_obj, withVideo_boo, callId_txt) {
+        callState.active = true;
+        callState.video = !!withVideo_boo;
+        callState.callId = callId_txt;
+        callState.localStream = stream_obj;
+        callState.muted = false;
+        callState.camOff = false;
+        addSelfTileFun();
+        if (titleEl) {
+            titleEl.textContent = callState.video ? 'Videollamada' : 'Llamada de voz';
+        }
+        if (camBtn) {
+            camBtn.hidden = stream_obj.getVideoTracks().length === 0;
+            camBtn.classList.remove('is-active');
+        }
+        if (muteBtn) {
+            muteBtn.classList.remove('is-active');
+            const spanEl = muteBtn.querySelector('span');
+            if (spanEl) {
+                spanEl.textContent = 'Silenciar';
+            }
+            const iconEl = muteBtn.querySelector('i');
+            if (iconEl) {
+                iconEl.className = 'fa-solid fa-microphone-slash';
+            }
+        }
+        stageEl.hidden = false;
+        updateCountFun();
+        startTimerFun();
+        hintFun('Estás en la llamada. Comparte el enlace de la sala para que se unan más personas.');
+    }
+
+    function startCallFun(withVideo_boo) {
+        if (callState.active) {
+            return;
+        }
+        if (!chat || !chat.getNickname()) {
+            if (chat) {
+                chat.setStatus('Escribe tu nombre antes de empezar una llamada.', true);
+            }
+            return;
+        }
+        const callId_txt = 'call-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+        getMediaFun(withVideo_boo).then(function (stream_obj) {
+            beginCallFun(stream_obj, withVideo_boo, callId_txt);
+            publishFun('call-invite', {
+                callId: callId_txt,
+                from: myIdFun(),
+                nickname: nickFun(),
+                video: !!withVideo_boo
+            });
+        }).catch(function () {
+            if (chat) {
+                chat.setStatus('No pudimos acceder a tu micrófono o cámara. Revisa los permisos del navegador.', true);
+            }
+        });
+    }
+
+    function joinFromInviteFun() {
+        const invite_obj = callState.invite;
+        if (!invite_obj || callState.active) {
+            return;
+        }
+        if (incomingEl) {
+            incomingEl.hidden = true;
+        }
+        const withVideo_boo = !!invite_obj.video;
+        const callId_txt = String(invite_obj.callId || '');
+        callState.invite = null;
+        getMediaFun(withVideo_boo).then(function (stream_obj) {
+            beginCallFun(stream_obj, withVideo_boo, callId_txt);
+            publishFun('call-join', {
+                callId: callId_txt,
+                from: myIdFun(),
+                nickname: nickFun(),
+                video: withVideo_boo
+            });
+        }).catch(function () {
+            if (chat) {
+                chat.setStatus('No pudimos acceder a tu micrófono o cámara. Revisa los permisos del navegador.', true);
+            }
+        });
+    }
+
+    function toggleMuteFun() {
+        if (!callState.localStream) {
+            return;
+        }
+        callState.muted = !callState.muted;
+        callState.localStream.getAudioTracks().forEach(function (track_obj) {
+            track_obj.enabled = !callState.muted;
+        });
+        if (muteBtn) {
+            muteBtn.classList.toggle('is-active', callState.muted);
+            const spanEl = muteBtn.querySelector('span');
+            if (spanEl) {
+                spanEl.textContent = callState.muted ? 'Activar' : 'Silenciar';
+            }
+            const iconEl = muteBtn.querySelector('i');
+            if (iconEl) {
+                iconEl.className = callState.muted ? 'fa-solid fa-microphone' : 'fa-solid fa-microphone-slash';
+            }
+        }
+        publishFun('call-state', {
+            callId: callState.callId,
+            from: myIdFun(),
+            mute: callState.muted,
+            video: callState.video && !callState.camOff
+        });
+    }
+
+    function toggleCamFun() {
+        if (!callState.localStream) {
+            return;
+        }
+        const tracks_arr = callState.localStream.getVideoTracks();
+        if (!tracks_arr.length) {
+            return;
+        }
+        callState.camOff = !callState.camOff;
+        tracks_arr.forEach(function (track_obj) {
+            track_obj.enabled = !callState.camOff;
+        });
+        if (camBtn) {
+            camBtn.classList.toggle('is-active', callState.camOff);
+        }
+        if (callState.selfUi) {
+            if (callState.camOff) {
+                callState.selfUi.video.hidden = true;
+                callState.selfUi.avatar.hidden = false;
+            } else {
+                playVideoFun(callState.selfUi, callState.localStream);
+            }
+        }
+        publishFun('call-state', {
+            callId: callState.callId,
+            from: myIdFun(),
+            mute: callState.muted,
+            video: !callState.camOff
+        });
+    }
+
+    if (callBtn) {
+        callBtn.addEventListener('click', function () {
+            startCallFun(false);
+        });
+    }
+    if (videoCallBtn) {
+        videoCallBtn.addEventListener('click', function () {
+            startCallFun(true);
+        });
+    }
+    if (joinBtn) {
+        joinBtn.addEventListener('click', joinFromInviteFun);
+    }
+    if (ignoreBtn) {
+        ignoreBtn.addEventListener('click', function () {
+            if (incomingEl) {
+                incomingEl.hidden = true;
+            }
+            callState.invite = null;
+        });
+    }
+    if (muteBtn) {
+        muteBtn.addEventListener('click', toggleMuteFun);
+    }
+    if (camBtn) {
+        camBtn.addEventListener('click', toggleCamFun);
+    }
+    if (hangBtn) {
+        hangBtn.addEventListener('click', function () {
+            endCallFun('');
+        });
+    }
+
+    document.addEventListener('keydown', function (event_obj) {
+        if (event_obj.key === 'Escape' && callState.active) {
+            endCallFun('');
+        }
+    });
+
+    if (chat && typeof chat.onEvent === 'function') {
+        chat.onEvent(onSignalFun);
+    }
+
+    window.ChatCall = {
+        onRoomChange: function () {
+            if (callState.active) {
+                endCallFun('Has cambiado de sala, así que la llamada terminó.');
+            }
+            if (incomingEl) {
+                incomingEl.hidden = true;
+            }
+            callState.invite = null;
+        }
+    };
+});

@@ -1,0 +1,271 @@
+// Explain: Handles audio recording and sending voice messages.
+document.addEventListener('DOMContentLoaded', function () {
+    const micBtn = document.getElementById('micBtn');
+    const barEl = document.getElementById('recorderBar');
+    if (!micBtn || !barEl) {
+        return;
+    }
+    const timeEl = document.getElementById('recorderTime');
+    const cancelBtn = document.getElementById('recorderCancelBtn');
+    const sendBtn = document.getElementById('recorderSendBtn');
+
+    const canRecord_boo = !!(window.navigator && window.navigator.mediaDevices && window.navigator.mediaDevices.getUserMedia && typeof window.MediaRecorder === 'function');
+    if (!canRecord_boo) {
+        micBtn.hidden = true;
+        return;
+    }
+
+    const MAX_SEC_NUM = 120;
+    let recorderObj = null;
+    let chunksArr = [];
+    let streamObj = null;
+    let startedNum = 0;
+    let tickNum = 0;
+    let sendAfter_boo = false;
+    let busy_boo = false;
+
+    function pickMimeFun() {
+        const list_arr = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
+        for (let i = 0; i < list_arr.length; i += 1) {
+            try {
+                if (window.MediaRecorder.isTypeSupported(list_arr[i])) {
+                    return list_arr[i];
+                }
+            } catch (error_obj) {
+                continue;
+            }
+        }
+        return '';
+    }
+
+    function extFun(mime_txt) {
+        const low_txt = String(mime_txt || '').toLowerCase();
+        if (low_txt.indexOf('mp4') !== -1) {
+            return 'mp4';
+        }
+        if (low_txt.indexOf('ogg') !== -1) {
+            return 'ogg';
+        }
+        if (low_txt.indexOf('mpeg') !== -1) {
+            return 'mp3';
+        }
+        if (low_txt.indexOf('wav') !== -1) {
+            return 'wav';
+        }
+        return 'webm';
+    }
+
+    function uuidFun() {
+        if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+            return window.crypto.randomUUID();
+        }
+        return String(Date.now()) + '-' + Math.random().toString(16).slice(2);
+    }
+
+    function clockFun(ms_num) {
+        const total_num = Math.max(0, Math.floor(ms_num / 1000));
+        return Math.floor(total_num / 60) + ':' + String(total_num % 60).padStart(2, '0');
+    }
+
+    function setStatusFun(text_txt, error_boo) {
+        if (window.ChatApp && typeof window.ChatApp.setStatus === 'function') {
+            window.ChatApp.setStatus(text_txt, error_boo);
+        }
+    }
+
+    function updateTickFun() {
+        if (timeEl) {
+            timeEl.textContent = clockFun(Date.now() - startedNum);
+        }
+        if (recorderObj && Date.now() - startedNum > MAX_SEC_NUM * 1000) {
+            stopRecordingFun(true);
+        }
+    }
+
+    function resetUiFun() {
+        window.clearInterval(tickNum);
+        tickNum = 0;
+        barEl.hidden = true;
+        micBtn.classList.remove('is-recording');
+        if (timeEl) {
+            timeEl.textContent = '0:00';
+        }
+    }
+
+    function stopStreamFun() {
+        if (streamObj) {
+            streamObj.getTracks().forEach(function (track_obj) {
+                track_obj.stop();
+            });
+            streamObj = null;
+        }
+    }
+
+    function uploadViaServerFun(blob_obj, fileName_txt, mime_txt) {
+        return window.ServerFunction.call('chat_upload', {
+            action: 'presign',
+            file_name: fileName_txt,
+            file_type: mime_txt || 'audio/webm',
+            file_size: blob_obj.size
+        }).then(function (res_obj) {
+            return window.fetch(res_obj.presigned_put_url, {
+                method: 'PUT',
+                headers: { 'Content-Type': mime_txt || 'audio/webm' },
+                body: blob_obj
+            }).then(function (put_res) {
+                if (!put_res || !put_res.ok) {
+                    throw new Error('No se pudo subir el audio.');
+                }
+                return window.ServerFunction.call('chat_upload', {
+                    action: 'finalize',
+                    tmp_key: res_obj.tmp_key,
+                    file_name: fileName_txt,
+                    file_type: mime_txt || 'audio/webm'
+                });
+            }).then(function (done_obj) {
+                if (!done_obj || !done_obj.file_url) {
+                    throw new Error('No se pudo guardar el audio.');
+                }
+                return done_obj.file_url;
+            });
+        });
+    }
+
+    function uploadAudioFun(blob_obj, fileName_txt, mime_txt) {
+        if (window.PluginsSystem && typeof window.PluginsSystem.uploadFile === 'function') {
+            const file_obj = new window.File([blob_obj], fileName_txt, { type: mime_txt || 'audio/webm' });
+            return window.PluginsSystem.uploadFile(file_obj).then(function (res_obj) {
+                const url_txt = res_obj && (res_obj.file_url || (res_obj.data && res_obj.data.file_url));
+                if (url_txt) {
+                    return url_txt;
+                }
+                throw new Error('sin-url');
+            }).catch(function () {
+                return uploadViaServerFun(blob_obj, fileName_txt, mime_txt);
+            });
+        }
+        return uploadViaServerFun(blob_obj, fileName_txt, mime_txt);
+    }
+
+    function sendVoiceFun(blob_obj, mime_txt, seconds_num) {
+        const app_obj = window.ChatApp;
+        if (!app_obj || typeof app_obj.buildMessageRow !== 'function') {
+            return;
+        }
+        busy_boo = true;
+        setStatusFun('Enviando tu mensaje de voz…', false);
+        const name_txt = 'nota-voz-' + Date.now() + '.' + extFun(mime_txt);
+        uploadAudioFun(blob_obj, name_txt, mime_txt).then(function (url_txt) {
+            const row_obj = app_obj.buildMessageRow({
+                kind: 'voice',
+                body: 'Mensaje de voz',
+                audio_url: url_txt,
+                duration: seconds_num
+            });
+            app_obj.addMessage(row_obj);
+            return app_obj.saveMessage(row_obj).catch(function (error_obj) {
+                app_obj.removeMessage(row_obj.id);
+                throw error_obj;
+            });
+        }).then(function () {
+            busy_boo = false;
+            setStatusFun('', false);
+        }).catch(function (error_obj) {
+            busy_boo = false;
+            const extra_txt = (error_obj && error_obj.message) ? ' ' + error_obj.message : '';
+            setStatusFun('No se pudo enviar el mensaje de voz.' + extra_txt, true);
+        });
+    }
+
+    function handleStopFun() {
+        const mime_txt = (recorderObj && recorderObj.mimeType) ? recorderObj.mimeType : (pickMimeFun() || 'audio/webm');
+        const seconds_num = Math.max(1, Math.round((Date.now() - startedNum) / 1000));
+        const blob_obj = new window.Blob(chunksArr, { type: mime_txt });
+        const should_boo = sendAfter_boo;
+        sendAfter_boo = false;
+        recorderObj = null;
+        chunksArr = [];
+        resetUiFun();
+        stopStreamFun();
+        if (!should_boo) {
+            return;
+        }
+        if (!blob_obj.size) {
+            setStatusFun('La grabación quedó vacía. Prueba otra vez.', true);
+            return;
+        }
+        sendVoiceFun(blob_obj, mime_txt, seconds_num);
+    }
+
+    function startRecordingFun() {
+        if (busy_boo || recorderObj) {
+            return;
+        }
+        const app_obj = window.ChatApp;
+        if (app_obj && !app_obj.getNickname()) {
+            setStatusFun('Escribe tu nombre antes de grabar un mensaje de voz.', true);
+            return;
+        }
+        window.navigator.mediaDevices.getUserMedia({ audio: true }).then(function (media_obj) {
+            streamObj = media_obj;
+            const mime_txt = pickMimeFun();
+            try {
+                recorderObj = mime_txt ? new window.MediaRecorder(streamObj, { mimeType: mime_txt }) : new window.MediaRecorder(streamObj);
+            } catch (error_obj) {
+                stopStreamFun();
+                setStatusFun('Tu navegador no puede grabar audio.', true);
+                return;
+            }
+            chunksArr = [];
+            sendAfter_boo = false;
+            recorderObj.addEventListener('dataavailable', function (event_obj) {
+                if (event_obj.data && event_obj.data.size > 0) {
+                    chunksArr.push(event_obj.data);
+                }
+            });
+            recorderObj.addEventListener('stop', handleStopFun);
+            recorderObj.start();
+            startedNum = Date.now();
+            barEl.hidden = false;
+            micBtn.classList.add('is-recording');
+            window.clearInterval(tickNum);
+            tickNum = window.setInterval(updateTickFun, 250);
+            updateTickFun();
+            setStatusFun('', false);
+        }).catch(function () {
+            setStatusFun('No pudimos usar tu micrófono. Revisa los permisos del navegador.', true);
+        });
+    }
+
+    function stopRecordingFun(send_boo) {
+        if (!recorderObj) {
+            return;
+        }
+        sendAfter_boo = !!send_boo;
+        if (recorderObj.state !== 'inactive') {
+            recorderObj.stop();
+        } else {
+            handleStopFun();
+        }
+    }
+
+    micBtn.addEventListener('click', function () {
+        if (recorderObj) {
+            stopRecordingFun(false);
+            return;
+        }
+        startRecordingFun();
+    });
+
+    if (cancelBtn) {
+        cancelBtn.addEventListener('click', function () {
+            stopRecordingFun(false);
+        });
+    }
+
+    if (sendBtn) {
+        sendBtn.addEventListener('click', function () {
+            stopRecordingFun(true);
+        });
+    }
+});

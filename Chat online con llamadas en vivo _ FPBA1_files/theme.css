@@ -1,0 +1,57 @@
+/* Explain: Theme design tokens (colors, fonts) — single source of truth. */
+:root {
+    --primary-color: #5b46f5;
+    --primary-hover: #4a34e0;
+    --secondary-color: #0fbf9a;
+    --accent-color: #ff7a45;
+    --danger-color: #c0392b;
+
+    --background-color: #f4f1ec;
+    --surface-color: #ffffff;
+    --surface-soft: #faf8f4;
+    --text-color: #17142b;
+    --text-muted: #6d6885;
+    --border-color: #e4dfd6;
+
+    --sidebar-color: #171334;
+    --sidebar-surface: #241e4d;
+    --sidebar-text: #efebff;
+    --sidebar-muted: #a49bc9;
+
+    --bubble-in: #ffffff;
+    --my-bubble: #5b46f5;
+    --code-bg: #f0ece4;
+
+    --avatar-1: #5b46f5;
+    --avatar-2: #0fbf9a;
+    --avatar-3: #ff7a45;
+    --avatar-4: #3c8dfb;
+    --avatar-5: #b02fbe;
+    --avatar-6: #1f8f6b;
+
+    --radius-lg: 22px;
+    --radius-md: 14px;
+    --shadow-soft: 0 22px 48px -26px rgba(23, 20, 43, 0.55);
+
+    --font-heading: 'Space Grotesk', 'Inter', sans-serif;
+    --font-body: 'Inter', sans-serif;
+}
+
+[data-theme="dark"] {
+    --background-color: #12101f;
+    --surface-color: #1b1830;
+    --surface-soft: #221d3a;
+    --text-color: #f1eeff;
+    --text-muted: #a49bc9;
+    --border-color: #302a52;
+
+    --sidebar-color: #0d0b18;
+    --sidebar-surface: #1d1938;
+    --sidebar-text: #efebff;
+    --sidebar-muted: #9790bb;
+
+    --bubble-in: #241f42;
+    --code-bg: #2a2448;
+
+    --shadow-soft: 0 22px 48px -26px rgba(0, 0, 0, 0.8);
+}

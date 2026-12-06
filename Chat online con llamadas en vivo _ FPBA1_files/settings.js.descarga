@@ -1,0 +1,279 @@
+// Explain: UI logic for managing chat appearance, sound, room settings, and invitations.
+/* Ajustes de apariencia, sonidos, sala (nombre, descripción, normas) e invitación */
+document.addEventListener('DOMContentLoaded', function () {
+    const modalEl = document.getElementById('settingsModal');
+    const roomModalEl = document.getElementById('roomSettingsModal');
+    const inviteModalEl = document.getElementById('inviteModal');
+    const themeBtn = document.getElementById('themeBtn');
+    const settingsBtn = document.getElementById('settingsBtn');
+    const roomSettingsBtn = document.getElementById('roomSettingsBtn');
+    const inviteBtn = document.getElementById('inviteBtn');
+    const roomSettingsForm = document.getElementById('roomSettingsForm');
+    const roomNameEl = document.getElementById('roomNameInput');
+    const roomDescEl = document.getElementById('roomDescInput');
+    const roomRulesEl = document.getElementById('roomRulesInput');
+    const roomErrorEl = document.getElementById('roomSettingsError');
+    const inviteFieldEl = document.getElementById('inviteField');
+    const inviteTextEl = document.getElementById('inviteText');
+    const themeChoiceEl = document.getElementById('themeChoice');
+    const accentChoiceEl = document.getElementById('accentChoice');
+    const backgroundChoiceEl = document.getElementById('backgroundChoice');
+    const soundChoiceEl = document.getElementById('soundChoice');
+
+    function openModal(el) {
+        if (el) {
+            el.classList.add('is-open');
+        }
+    }
+
+    function closeModal(el) {
+        if (el) {
+            el.classList.remove('is-open');
+        }
+    }
+
+    function markChoices() {
+        const set_obj = window.ChatStore.getSettings();
+        document.querySelectorAll('[data-theme-choice]').forEach(function (btn_el) {
+            btn_el.classList.toggle('is-active', btn_el.getAttribute('data-theme-choice') === set_obj.theme);
+        });
+        document.querySelectorAll('[data-accent]').forEach(function (btn_el) {
+            btn_el.classList.toggle('is-active', btn_el.getAttribute('data-accent') === set_obj.accent);
+        });
+        document.querySelectorAll('[data-bg-choice]').forEach(function (btn_el) {
+            btn_el.classList.toggle('is-active', btn_el.getAttribute('data-bg-choice') === set_obj.background);
+        });
+        document.querySelectorAll('[data-sound-choice]').forEach(function (btn_el) {
+            btn_el.classList.toggle('is-active', btn_el.getAttribute('data-sound-choice') === set_obj.sound);
+        });
+    }
+
+    function setAndApply(patch_obj) {
+        window.ChatStore.patchSettings(patch_obj);
+        window.ChatTheme.apply();
+        markChoices();
+        if (window.ChatApp) {
+            window.ChatApp.setStatus('', false);
+        }
+    }
+
+    if (themeBtn) {
+        themeBtn.addEventListener('click', function () {
+            const set_obj = window.ChatStore.getSettings();
+            setAndApply({ theme: set_obj.theme === 'dark' ? 'light' : 'dark' });
+        });
+    }
+
+    if (settingsBtn) {
+        settingsBtn.addEventListener('click', function () {
+            markChoices();
+            openModal(modalEl);
+        });
+    }
+
+    if (themeChoiceEl) {
+        themeChoiceEl.addEventListener('click', function (event_obj) {
+            const btnEl = event_obj.target.closest('[data-theme-choice]');
+            if (btnEl) {
+                setAndApply({ theme: btnEl.getAttribute('data-theme-choice') });
+            }
+        });
+    }
+
+    if (accentChoiceEl) {
+        accentChoiceEl.addEventListener('click', function (event_obj) {
+            const btnEl = event_obj.target.closest('[data-accent]');
+            if (btnEl) {
+                setAndApply({ accent: btnEl.getAttribute('data-accent') });
+            }
+        });
+    }
+
+    if (backgroundChoiceEl) {
+        backgroundChoiceEl.addEventListener('click', function (event_obj) {
+            const btnEl = event_obj.target.closest('[data-bg-choice]');
+            if (btnEl) {
+                setAndApply({ background: btnEl.getAttribute('data-bg-choice') });
+            }
+        });
+    }
+
+    if (soundChoiceEl) {
+        soundChoiceEl.addEventListener('click', function (event_obj) {
+            const btnEl = event_obj.target.closest('[data-sound-choice]');
+            if (btnEl) {
+                setAndApply({ sound: btnEl.getAttribute('data-sound-choice'), soundOn: btnEl.getAttribute('data-sound-choice') !== 'none' });
+                window.ChatSound.play();
+            }
+        });
+    }
+
+    function openRoom() {
+        if (!window.ChatApp) {
+            return;
+        }
+        const info_obj = window.ChatApp.getRoomInfo(window.ChatApp.getRoom());
+        if (!info_obj) {
+            return;
+        }
+        const can_boo = window.ChatApp.isModerator() || (info_obj.is_private && info_obj.created_by === window.ChatApp.getUserId());
+        if (!can_boo) {
+            window.ChatApp.setStatus('Solo la moderación o quien creó la sala pueden cambiar su nombre y sus normas.', true);
+            return;
+        }
+        if (roomErrorEl) {
+            roomErrorEl.hidden = true;
+        }
+        if (roomNameEl) {
+            roomNameEl.value = info_obj.name;
+        }
+        if (roomDescEl) {
+            roomDescEl.value = info_obj.desc;
+        }
+        if (roomRulesEl) {
+            roomRulesEl.value = info_obj.rules;
+        }
+        openModal(roomModalEl);
+    }
+
+    if (roomSettingsBtn) {
+        roomSettingsBtn.addEventListener('click', openRoom);
+    }
+
+    if (roomSettingsForm) {
+        roomSettingsForm.addEventListener('submit', function (event_obj) {
+            event_obj.preventDefault();
+            const name_txt = String(roomNameEl ? roomNameEl.value : '').trim();
+            if (name_txt.length < 2) {
+                if (roomErrorEl) {
+                    roomErrorEl.hidden = false;
+                    roomErrorEl.textContent = 'Escribe un nombre de al menos 2 letras.';
+                }
+                return;
+            }
+            if (!window.ChatSocial) {
+                return;
+            }
+            window.ChatSocial.saveRoom(
+                window.ChatApp.getRoom(),
+                name_txt,
+                String(roomDescEl ? roomDescEl.value : ''),
+                String(roomRulesEl ? roomRulesEl.value : '')
+            ).then(function () {
+                closeModal(roomModalEl);
+                window.ChatApp.setStatus('Sala actualizada.', false);
+            }).catch(function (error_obj) {
+                if (roomErrorEl) {
+                    roomErrorEl.hidden = false;
+                    roomErrorEl.textContent = (error_obj && error_obj.message) ? error_obj.message : 'No se pudo guardar.';
+                }
+            });
+        });
+    }
+
+    function copyFun(text_txt) {
+        if (window.navigator.clipboard && window.navigator.clipboard.writeText) {
+            window.navigator.clipboard.writeText(text_txt).then(function () {
+                if (window.ChatApp) {
+                    window.ChatApp.setStatus('Copiado al portapapeles.', false);
+                }
+            }).catch(function () {
+                if (window.ChatApp) {
+                    window.ChatApp.setStatus('No se pudo copiar. Selecciona el texto y cópialo a mano.', true);
+                }
+            });
+            return;
+        }
+        if (inviteFieldEl) {
+            inviteFieldEl.select();
+        }
+    }
+
+    if (inviteBtn) {
+        inviteBtn.addEventListener('click', function () {
+            if (!window.ChatApp) {
+                return;
+            }
+            const info_obj = window.ChatApp.getRoomInfo(window.ChatApp.getRoom());
+            if (!info_obj) {
+                return;
+            }
+            const base_txt = window.location.origin + window.location.pathname;
+            const value_txt = info_obj.is_private && info_obj.code
+                ? info_obj.code
+                : (base_txt + '?app_room=' + info_obj.id);
+            if (inviteFieldEl) {
+                inviteFieldEl.value = value_txt;
+            }
+            if (inviteTextEl) {
+                inviteTextEl.textContent = info_obj.is_private
+                    ? 'Comparte este código: con él se entra a «' + info_obj.name + '».'
+                    : 'Comparte este enlace para que entren directamente a «' + info_obj.name + '».';
+            }
+            openModal(inviteModalEl);
+        });
+    }
+
+    const inviteCopyBtn = document.getElementById('inviteCopyBtn');
+    if (inviteCopyBtn) {
+        inviteCopyBtn.addEventListener('click', function () {
+            copyFun(String(inviteFieldEl ? inviteFieldEl.value : ''));
+        });
+    }
+
+    const inviteDoneBtn = document.getElementById('inviteDoneBtn');
+    if (inviteDoneBtn) {
+        inviteDoneBtn.addEventListener('click', function () {
+            closeModal(inviteModalEl);
+        });
+    }
+
+    const settingsCloseBtn = document.getElementById('settingsCloseBtn');
+    if (settingsCloseBtn) {
+        settingsCloseBtn.addEventListener('click', function () {
+            closeModal(modalEl);
+        });
+    }
+    const roomCloseBtn = document.getElementById('roomSettingsCloseBtn');
+    if (roomCloseBtn) {
+        roomCloseBtn.addEventListener('click', function () {
+            closeModal(roomModalEl);
+        });
+    }
+    const inviteCloseBtn = document.getElementById('inviteCloseBtn');
+    if (inviteCloseBtn) {
+        inviteCloseBtn.addEventListener('click', function () {
+            closeModal(inviteModalEl);
+        });
+    }
+
+    [modalEl, roomModalEl, inviteModalEl].forEach(function (el) {
+        if (!el) {
+            return;
+        }
+        el.addEventListener('click', function (event_obj) {
+            if (event_obj.target === el) {
+                closeModal(el);
+            }
+        });
+    });
+
+    document.addEventListener('keydown', function (event_obj) {
+        if (event_obj.key !== 'Escape') {
+            return;
+        }
+        closeModal(modalEl);
+        closeModal(roomModalEl);
+        closeModal(inviteModalEl);
+    });
+
+    window.ChatSettings = {
+        open: function () {
+            markChoices();
+            openModal(modalEl);
+        },
+        openRoom: openRoom
+    };
+
+    markChoices();
+});

@@ -1,0 +1,641 @@
+// Explain: Handles social interactions like reactions, private rooms, reports, and moderation, including UI logic.
+/* Reacciones, edición, bloqueos, salas privadas, denuncias y moderación */
+document.addEventListener('DOMContentLoaded', function () {
+    const roomsModal = document.getElementById('roomsModal');
+    const reportModal = document.getElementById('reportModal');
+    const modModal = document.getElementById('modModal');
+    const accountTextEl = document.getElementById('accountText');
+    const accountLinkEl = document.getElementById('accountLink');
+    const modPanelBtn = document.getElementById('modPanelBtn');
+    const roomsErrorEl = document.getElementById('roomsError');
+    const reportErrorEl = document.getElementById('reportError');
+    const reportSnippetEl = document.getElementById('reportSnippet');
+    const reportReasonEl = document.getElementById('reportReason');
+    const reportListEl = document.getElementById('reportList');
+    const modLogListEl = document.getElementById('modLogList');
+    const createRoomForm = document.getElementById('createRoomForm');
+    const joinRoomForm = document.getElementById('joinRoomForm');
+    const newRoomNameEl = document.getElementById('newRoomName');
+    const newRoomDescEl = document.getElementById('newRoomDesc');
+    const joinRoomCodeEl = document.getElementById('joinRoomCode');
+    const blockedListEl = document.getElementById('blockedList');
+
+    const ROLES_MOD = ['admin', 'moderator', 'moderador'];
+    let reportTarget_obj = null;
+    let busy_boo = false;
+
+    window.ChatRoles = {
+        list: [],
+        isMod: false,
+        isAdmin: false,
+        isBlocked: function (from_txt) {
+            return (window.ChatRoles.blocked || []).indexOf(String(from_txt || '')) !== -1;
+        },
+        blocked: [],
+        refreshButtons: function () {
+            const show_boo = !!window.ChatRoles.isMod;
+            if (modPanelBtn) {
+                modPanelBtn.hidden = !show_boo;
+            }
+        }
+    };
+
+    function callFun(params_obj) {
+        if (!window.ServerFunction || typeof window.ServerFunction.call !== 'function') {
+            return Promise.reject(new Error('El chat no está disponible ahora mismo. Recarga la página.'));
+        }
+        return window.ServerFunction.call('chat_social', params_obj);
+    }
+
+    function myIdFun() {
+        return window.ChatApp ? String(window.ChatApp.getUserId() || '') : '';
+    }
+
+    function setError(el, text_txt) {
+        if (!el) {
+            return;
+        }
+        if (!text_txt) {
+            el.hidden = true;
+            el.textContent = '';
+            return;
+        }
+        el.hidden = false;
+        el.textContent = text_txt;
+    }
+
+    function openModal(el) {
+        if (el) {
+            el.classList.add('is-open');
+        }
+    }
+
+    function closeModal(el) {
+        if (el) {
+            el.classList.remove('is-open');
+        }
+    }
+
+    function bindClose(btnId_txt, el) {
+        const btnEl = document.getElementById(btnId_txt);
+        if (btnEl && el) {
+            btnEl.addEventListener('click', function () {
+                closeModal(el);
+            });
+        }
+        if (el) {
+            el.addEventListener('click', function (event_obj) {
+                if (event_obj.target === el) {
+                    closeModal(el);
+                }
+            });
+        }
+    }
+
+    function loadBlocked() {
+        const raw_txt = window.localStorage.getItem('fpba1_blocked') || '[]';
+        let list_arr = [];
+        try {
+            list_arr = JSON.parse(raw_txt);
+        } catch (error_obj) {
+            list_arr = [];
+        }
+        window.ChatRoles.blocked = Array.isArray(list_arr) ? list_arr.map(function (item_txt) {
+            return String(item_txt).slice(0, 60);
+        }) : [];
+        renderBlocked();
+    }
+
+    function saveBlocked(list_arr) {
+        window.ChatRoles.blocked = list_arr.slice(0, 60);
+        try {
+            window.localStorage.setItem('fpba1_blocked', JSON.stringify(window.ChatRoles.blocked));
+        } catch (error_obj) {
+            return;
+        }
+        renderBlocked();
+    }
+
+    function renderBlocked() {
+        if (!blockedListEl) {
+            return;
+        }
+        blockedListEl.textContent = '';
+        const list_arr = window.ChatRoles.blocked || [];
+        if (!list_arr.length) {
+            const emptyEl = document.createElement('p');
+            emptyEl.className = 'chat-peers-empty';
+            emptyEl.style.color = 'var(--text-muted)';
+            emptyEl.textContent = 'No has bloqueado a nadie.';
+            blockedListEl.appendChild(emptyEl);
+            return;
+        }
+        const peers_arr = window.ChatApp ? window.ChatApp.getPeers() : [];
+        list_arr.forEach(function (peer_txt) {
+            const rowEl = document.createElement('div');
+            rowEl.className = 'report-card';
+            const nameEl = document.createElement('span');
+            nameEl.style.fontSize = '0.85rem';
+            nameEl.style.fontWeight = '700';
+            nameEl.textContent = peer_txt.slice(0, 18) + '…';
+            const btnEl = document.createElement('button');
+            btnEl.type = 'button';
+            btnEl.className = 'chat-secondary-btn';
+            btnEl.style.padding = '0.35rem 0.8rem';
+            btnEl.style.fontSize = '0.78rem';
+            btnEl.textContent = 'Desbloquear';
+            btnEl.addEventListener('click', function () {
+                saveBlocked(list_arr.filter(function (item_txt) {
+                    return item_txt !== peer_txt;
+                }));
+                if (window.ChatApp) {
+                    window.ChatApp.reload();
+                }
+            });
+            rowEl.appendChild(nameEl);
+            rowEl.appendChild(btnEl);
+            blockedListEl.appendChild(rowEl);
+        });
+        return peers_arr;
+    }
+
+    function loadRoles() {
+        if (!window.LoginSystem || typeof window.LoginSystem.me !== 'function') {
+            if (accountTextEl) {
+                accountTextEl.textContent = 'Moderación no disponible';
+            }
+            return;
+        }
+        window.LoginSystem.me().then(function (res_obj) {
+            const user_obj = (res_obj && res_obj.user) ? res_obj.user : null;
+            const roles_arr = (user_obj && Array.isArray(user_obj.roles)) ? user_obj.roles.map(function (key_txt) {
+                return String(key_txt);
+            }) : [];
+            window.ChatRoles.list = roles_arr;
+            window.ChatRoles.isAdmin = roles_arr.indexOf('admin') !== -1;
+            window.ChatRoles.isMod = roles_arr.some(function (key_txt) {
+                return ROLES_MOD.indexOf(key_txt) !== -1;
+            });
+            window.ChatRoles.refreshButtons();
+            if (accountTextEl && accountLinkEl) {
+                if (!user_obj) {
+                    accountTextEl.textContent = 'Entra para moderar';
+                    accountLinkEl.textContent = 'Entrar';
+                    accountLinkEl.href = 'login.html';
+                } else if (window.ChatRoles.isMod) {
+                    accountTextEl.textContent = 'Moderación activa';
+                    accountLinkEl.textContent = user_obj.email_txt || 'Cuenta';
+                    accountLinkEl.href = 'login.html';
+                } else {
+                    accountTextEl.textContent = 'Sesión sin permisos';
+                    accountLinkEl.textContent = 'Ver';
+                    accountLinkEl.href = 'login.html';
+                }
+            }
+            if (window.ChatApp) {
+                window.ChatApp.rerender();
+            }
+        }).catch(function () {
+            if (accountTextEl) {
+                accountTextEl.textContent = 'Entra para moderar';
+            }
+        });
+    }
+
+    function loadRooms() {
+        return callFun({ action: 'load', uid: myIdFun() }).then(function (res_obj) {
+            if (res_obj && Array.isArray(res_obj.rooms) && window.ChatApp) {
+                window.ChatApp.applyRooms(res_obj.rooms);
+            }
+            return res_obj;
+        }).catch(function () {
+            return null;
+        });
+    }
+
+    function react(msg_obj, emoji_txt) {
+        if (!msg_obj) {
+            return Promise.reject(new Error('Mensaje no válido.'));
+        }
+        const mode_txt = msg_obj.dm_key ? 'dm' : 'room';
+        return callFun({
+            action: 'react',
+            mode: mode_txt,
+            id: String(msg_obj.id || ''),
+            emoji: emoji_txt,
+            uid: myIdFun()
+        }).then(function (res_obj) {
+            const react_obj = (res_obj && res_obj.reactions) ? res_obj.reactions : {};
+            if (window.ChatApp) {
+                window.ChatApp.publishTo(msg_obj.dm_key ? String(msg_obj.dm_key) : ('chat-' + String(msg_obj.room || window.ChatApp.getRoom())), 'react', {
+                    id: msg_obj.id,
+                    reactions: react_obj
+                });
+            }
+            return react_obj;
+        });
+    }
+
+    function edit(msg_obj, body_txt) {
+        const mode_txt = msg_obj.dm_key ? 'dm' : 'room';
+        return callFun({
+            action: 'edit',
+            mode: mode_txt,
+            id: String(msg_obj.id || ''),
+            body: body_txt,
+            uid: myIdFun(),
+            secret: window.ChatStore.getSecret()
+        }).then(function (res_obj) {
+            if (window.ChatApp) {
+                window.ChatApp.publishTo(msg_obj.dm_key ? String(msg_obj.dm_key) : ('chat-' + String(msg_obj.room || window.ChatApp.getRoom())), 'edit', {
+                    id: msg_obj.id,
+                    body: res_obj.body,
+                    edited_at: res_obj.edited_at
+                });
+            }
+            return res_obj;
+        });
+    }
+
+    function pin(room_txt, msg_obj) {
+        return callFun({
+            action: 'pin',
+            room_id: String(room_txt || ''),
+            message_id: String(msg_obj.id || ''),
+            snippet: String(msg_obj.body || msg_obj.attachment_name || 'Mensaje').slice(0, 120),
+            nick: String(msg_obj.nickname || ''),
+            uid: myIdFun()
+        }).then(function (res_obj) {
+            const pins_arr = (res_obj && Array.isArray(res_obj.pins)) ? res_obj.pins : [];
+            if (window.ChatApp) {
+                window.ChatApp.publishTo('chat-' + String(room_txt || ''), 'pin', { room: room_txt, pins: pins_arr });
+            }
+            return pins_arr;
+        });
+    }
+
+    function unpin(room_txt, message_id_txt) {
+        return callFun({
+            action: 'unpin',
+            room_id: String(room_txt || ''),
+            message_id: String(message_id_txt || ''),
+            uid: myIdFun()
+        }).then(function (res_obj) {
+            const pins_arr = (res_obj && Array.isArray(res_obj.pins)) ? res_obj.pins : [];
+            if (window.ChatApp) {
+                window.ChatApp.publishTo('chat-' + String(room_txt || ''), 'pin', { room: room_txt, pins: pins_arr });
+            }
+            return pins_arr;
+        });
+    }
+
+    function saveRoom(room_txt, name_txt, desc_txt, rules_txt) {
+        return callFun({
+            action: 'save_room',
+            room_id: String(room_txt || ''),
+            name: name_txt,
+            desc: desc_txt,
+            rules: rules_txt,
+            uid: myIdFun()
+        }).then(function (res_obj) {
+            return loadRooms().then(function () {
+                return res_obj;
+            });
+        });
+    }
+
+    function openReport(msg_obj) {
+        reportTarget_obj = msg_obj || null;
+        if (reportSnippetEl) {
+            reportSnippetEl.textContent = (msg_obj.nickname ? msg_obj.nickname + ': ' : '') + String(msg_obj.body || msg_obj.attachment_name || 'Mensaje con adjunto').slice(0, 160);
+        }
+        setError(reportErrorEl, '');
+        openModal(reportModal);
+    }
+
+    function blockAuthor(msg_obj) {
+        if (!msg_obj || !msg_obj.from) {
+            return;
+        }
+        const from_txt = String(msg_obj.from);
+        if (window.ChatRoles.blocked.indexOf(from_txt) !== -1) {
+            return;
+        }
+        const list_arr = window.ChatRoles.blocked.concat([from_txt]);
+        saveBlocked(list_arr);
+        if (window.ChatApp) {
+            window.ChatApp.setStatus('Has bloqueado a ' + String(msg_obj.nickname || 'esta persona') + '. Puedes desbloquearla en Ajustes.', false);
+            window.ChatApp.reload();
+        }
+    }
+
+    function renderReports(list_arr) {
+        if (!reportListEl) {
+            return;
+        }
+        reportListEl.textContent = '';
+        if (!list_arr.length) {
+            const emptyEl = document.createElement('p');
+            emptyEl.className = 'chat-peers-empty';
+            emptyEl.style.color = 'var(--text-muted)';
+            emptyEl.textContent = 'No hay denuncias abiertas.';
+            reportListEl.appendChild(emptyEl);
+            return;
+        }
+        list_arr.forEach(function (rep_obj) {
+            const cardEl = document.createElement('div');
+            cardEl.className = 'report-card';
+            const topEl = document.createElement('div');
+            topEl.className = 'report-card-top';
+            const leftEl = document.createElement('span');
+            leftEl.textContent = (rep_obj.room ? '#' + rep_obj.room : 'privado') + ' · ' + String(rep_obj.reason || '');
+            const rightEl = document.createElement('span');
+            rightEl.textContent = String(rep_obj.created_at || '').slice(0, 16);
+            topEl.appendChild(leftEl);
+            topEl.appendChild(rightEl);
+            const authorEl = document.createElement('span');
+            authorEl.style.fontWeight = '700';
+            authorEl.textContent = String(rep_obj.author || 'Alguien');
+            const snipEl = document.createElement('span');
+            snipEl.className = 'report-snippet';
+            snipEl.textContent = String(rep_obj.snippet || '');
+            const actionsEl = document.createElement('div');
+            actionsEl.className = 'report-actions';
+            const delEl = document.createElement('button');
+            delEl.type = 'button';
+            delEl.className = 'chat-secondary-btn';
+            delEl.style.padding = '0.3rem 0.7rem';
+            delEl.style.fontSize = '0.76rem';
+            delEl.textContent = 'Borrar mensaje';
+            delEl.addEventListener('click', function () {
+                delEl.disabled = true;
+                modDelete(rep_obj).then(function () {
+                    loadModPanel();
+                }).catch(function (error_obj) {
+                    delEl.disabled = false;
+                    setError(reportErrorEl, (error_obj && error_obj.message) ? error_obj.message : 'No se pudo borrar.');
+                });
+            });
+            const closeEl = document.createElement('button');
+            closeEl.type = 'button';
+            closeEl.className = 'chat-secondary-btn';
+            closeEl.style.padding = '0.3rem 0.7rem';
+            closeEl.style.fontSize = '0.76rem';
+            closeEl.textContent = 'Archivar';
+            closeEl.addEventListener('click', function () {
+                closeEl.disabled = true;
+                callFun({ action: 'close_report', key: String(rep_obj.key || ''), uid: myIdFun() }).then(function () {
+                    loadModPanel();
+                }).catch(function () {
+                    closeEl.disabled = false;
+                });
+            });
+            actionsEl.appendChild(delEl);
+            actionsEl.appendChild(closeEl);
+            cardEl.appendChild(topEl);
+            cardEl.appendChild(authorEl);
+            cardEl.appendChild(snipEl);
+            cardEl.appendChild(actionsEl);
+            reportListEl.appendChild(cardEl);
+        });
+    }
+
+    function modDelete(rep_obj) {
+        return callFun({
+            action: 'mod_delete',
+            mode: String(rep_obj.mode || 'room'),
+            id: String(rep_obj.message_id || ''),
+            uid: myIdFun()
+        }).then(function (res_obj) {
+            if (window.ChatApp && res_obj && res_obj.deleted) {
+                window.ChatApp.removeMessage(rep_obj.message_id);
+            }
+            return res_obj;
+        });
+    }
+
+    function renderLog(list_arr) {
+        if (!modLogListEl) {
+            return;
+        }
+        modLogListEl.textContent = '';
+        if (!list_arr.length) {
+            const emptyEl = document.createElement('p');
+            emptyEl.className = 'chat-peers-empty';
+            emptyEl.style.color = 'var(--text-muted)';
+            emptyEl.textContent = 'Todavía no hay acciones registradas.';
+            modLogListEl.appendChild(emptyEl);
+            return;
+        }
+        list_arr.forEach(function (row_obj) {
+            const rowEl = document.createElement('div');
+            rowEl.className = 'mod-log-row';
+            const whenEl = document.createElement('span');
+            whenEl.className = 'mod-log-when';
+            whenEl.textContent = String(row_obj.created_at || '').slice(5, 16);
+            const textEl = document.createElement('span');
+            textEl.textContent = String(row_obj.action || '') + ' · ' + String(row_obj.detail || '');
+            rowEl.appendChild(whenEl);
+            rowEl.appendChild(textEl);
+            modLogListEl.appendChild(rowEl);
+        });
+    }
+
+    function loadModPanel() {
+        if (!window.ChatRoles.isMod) {
+            return;
+        }
+        callFun({ action: 'list_reports', uid: myIdFun() }).then(function (res_obj) {
+            renderReports((res_obj && Array.isArray(res_obj.reports)) ? res_obj.reports : []);
+        }).catch(function () {
+            renderReports([]);
+        });
+        callFun({ action: 'list_log', uid: myIdFun() }).then(function (res_obj) {
+            renderLog((res_obj && Array.isArray(res_obj.log)) ? res_obj.log : []);
+        }).catch(function () {
+            renderLog([]);
+        });
+    }
+
+    function openRoomSettings() {
+        if (!window.ChatSettings || typeof window.ChatSettings.openRoom !== 'function') {
+            return;
+        }
+        window.ChatSettings.openRoom();
+    }
+
+    window.ChatSocial = {
+        loadRooms: loadRooms,
+        react: react,
+        edit: edit,
+        pin: pin,
+        unpin: unpin,
+        saveRoom: saveRoom,
+        openReport: openReport,
+        blockAuthor: blockAuthor,
+        openRooms: function () {
+            setError(roomsErrorEl, '');
+            openModal(roomsModal);
+        },
+        openModPanel: function () {
+            openModal(modModal);
+            loadModPanel();
+        },
+        openRoomSettings: openRoomSettings
+    };
+
+    if (createRoomForm) {
+        createRoomForm.addEventListener('submit', function (event_obj) {
+            event_obj.preventDefault();
+            if (busy_boo) {
+                return;
+            }
+            const name_txt = String(newRoomNameEl ? newRoomNameEl.value : '').trim();
+            if (name_txt.length < 3) {
+                setError(roomsErrorEl, 'Escribe un nombre de al menos 3 letras.');
+                return;
+            }
+            busy_boo = true;
+            setError(roomsErrorEl, '');
+            callFun({
+                action: 'create_room',
+                name: name_txt,
+                desc: String(newRoomDescEl ? newRoomDescEl.value : ''),
+                uid: myIdFun(),
+                nickname: window.ChatApp ? window.ChatApp.getNickname() : ''
+            }).then(function (res_obj) {
+                busy_boo = false;
+                if (newRoomNameEl) {
+                    newRoomNameEl.value = '';
+                }
+                if (newRoomDescEl) {
+                    newRoomDescEl.value = '';
+                }
+                closeModal(roomsModal);
+                return loadRooms().then(function () {
+                    if (res_obj && res_obj.room && window.ChatApp) {
+                        window.ChatApp.selectRoom(String(res_obj.room.id));
+                        if (window.ChatApp.setStatus) {
+                            window.ChatApp.setStatus('Sala creada. Comparte el código ' + String(res_obj.room.code) + ' para invitar.', false);
+                        }
+                    }
+                });
+            }).catch(function (error_obj) {
+                busy_boo = false;
+                setError(roomsErrorEl, (error_obj && error_obj.message) ? error_obj.message : 'No se pudo crear la sala.');
+            });
+        });
+    }
+
+    if (joinRoomForm) {
+        joinRoomForm.addEventListener('submit', function (event_obj) {
+            event_obj.preventDefault();
+            if (busy_boo) {
+                return;
+            }
+            const code_txt = String(joinRoomCodeEl ? joinRoomCodeEl.value : '').trim();
+            if (!code_txt) {
+                setError(roomsErrorEl, 'Escribe el código que te han dado.');
+                return;
+            }
+            busy_boo = true;
+            setError(roomsErrorEl, '');
+            callFun({ action: 'join_room', code: code_txt, uid: myIdFun() }).then(function (res_obj) {
+                busy_boo = false;
+                if (joinRoomCodeEl) {
+                    joinRoomCodeEl.value = '';
+                }
+                closeModal(roomsModal);
+                return loadRooms().then(function () {
+                    if (res_obj && res_obj.room && window.ChatApp) {
+                        window.ChatApp.selectRoom(String(res_obj.room.id));
+                    }
+                });
+            }).catch(function (error_obj) {
+                busy_boo = false;
+                setError(roomsErrorEl, (error_obj && error_obj.message) ? error_obj.message : 'No encontramos esa sala.');
+            });
+        });
+    }
+
+    const reportForm = document.getElementById('reportForm');
+    if (reportForm) {
+        reportForm.addEventListener('submit', function (event_obj) {
+            event_obj.preventDefault();
+            if (busy_boo || !reportTarget_obj) {
+                return;
+            }
+            busy_boo = true;
+            setError(reportErrorEl, '');
+            callFun({
+                action: 'report',
+                mode: reportTarget_obj.dm_key ? 'dm' : 'room',
+                id: String(reportTarget_obj.id || ''),
+                room: String(reportTarget_obj.room || ''),
+                reason: String(reportReasonEl ? reportReasonEl.value : ''),
+                snippet: String(reportTarget_obj.body || reportTarget_obj.attachment_name || '').slice(0, 160),
+                author: String(reportTarget_obj.nickname || ''),
+                uid: myIdFun()
+            }).then(function () {
+                busy_boo = false;
+                closeModal(reportModal);
+                reportTarget_obj = null;
+                if (window.ChatApp) {
+                    window.ChatApp.setStatus('Gracias, el equipo de moderación revisará el mensaje.', false);
+                }
+            }).catch(function (error_obj) {
+                busy_boo = false;
+                setError(reportErrorEl, (error_obj && error_obj.message) ? error_obj.message : 'No se pudo enviar la denuncia.');
+            });
+        });
+    }
+
+    const newRoomBtn = document.getElementById('newRoomBtn');
+    const joinRoomBtn = document.getElementById('joinRoomBtn');
+    if (newRoomBtn) {
+        newRoomBtn.addEventListener('click', function () {
+            setError(roomsErrorEl, '');
+            openModal(roomsModal);
+            if (newRoomNameEl) {
+                newRoomNameEl.focus();
+            }
+        });
+    }
+    if (joinRoomBtn) {
+        joinRoomBtn.addEventListener('click', function () {
+            setError(roomsErrorEl, '');
+            openModal(roomsModal);
+            if (joinRoomCodeEl) {
+                joinRoomCodeEl.focus();
+            }
+        });
+    }
+    const roomsMenuBtn = document.getElementById('roomsMenuBtn');
+    if (roomsMenuBtn) {
+        roomsMenuBtn.addEventListener('click', function () {
+            setError(roomsErrorEl, '');
+            openModal(roomsModal);
+        });
+    }
+    if (modPanelBtn) {
+        modPanelBtn.addEventListener('click', function () {
+            window.ChatSocial.openModPanel();
+        });
+    }
+
+    bindClose('roomsCloseBtn', roomsModal);
+    bindClose('reportCloseBtn', reportModal);
+    bindClose('modCloseBtn', modModal);
+
+    document.addEventListener('keydown', function (event_obj) {
+        if (event_obj.key !== 'Escape') {
+            return;
+        }
+        closeModal(roomsModal);
+        closeModal(reportModal);
+        closeModal(modModal);
+    });
+
+    loadBlocked();
+    loadRoles();
+});
